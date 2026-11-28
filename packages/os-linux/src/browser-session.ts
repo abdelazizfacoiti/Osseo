@@ -485,6 +485,8 @@ export class BrowserSession implements BrowserAutomation {
 
   async snapshot(input: { maxElements: number }): Promise<BrowserSnapshot> {
     if (this.#connection === undefined || this.#sessionId === undefined) throw new Error("browser_not_open");
+    // Reading the page comes before every action and approval, so the person should see it from here on.
+    await this.#raise();
     const value = await this.#evaluate<BrowserSnapshot>(`(${SNAPSHOT_SCRIPT})(${Math.max(1, Math.min(300, Math.floor(input.maxElements)))})`);
     if (value === undefined) throw new Error("snapshot_failed");
     return value;
