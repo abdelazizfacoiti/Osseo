@@ -34,7 +34,7 @@ export interface WindowsHelperOptions {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 export const ANTIVIRUS_BLOCKED_CODE = "helper_blocked_by_antivirus";
-export const ANTIVIRUS_BLOCKED_MESSAGE = "Antivirus blocked the Windows desktop helper (windows-helper.ps1), so Osseo cannot control the desktop. The agent browser, files and shell still work. Keep your protection on; see docs/platforms.md.";
+export const ANTIVIRUS_BLOCKED_MESSAGE = "Antivirus blocked the Windows desktop helper (windows-helper.ps1), so Osseo cannot control the desktop. The agent's own browser still works. Keep your protection on; see docs/platforms.md.";
 // Compiling the C# class takes a few seconds the first time.
 const DEFAULT_START_TIMEOUT_MS = 40_000;
 
@@ -71,12 +71,15 @@ export class WindowsHelperProcess implements HelperTransport {
   #nextId = 1;
   #buffer = "";
   #stderr = "";
+  /** Set once antivirus refused the script: starting it again only repeats the detection and costs seconds. */
+  #blocked: HelperError | undefined;
 
   constructor(options: WindowsHelperOptions) {
     this.#options = options;
   }
 
   async request<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+    if (this.#blocked !== undefined) throw this.#blocked;
     await this.#ensureStarted();
     return (await this.#send(method, params, timeoutMs)) as T;
   }
@@ -119,7 +122,11 @@ export class WindowsHelperProcess implements HelperTransport {
     child.stderr.on("data", (chunk: string) => { this.#stderr = (this.#stderr + chunk).slice(-2_000); });
     child.on("error", (error) => this.#onExit(child, new HelperError("helper_unavailable", `The Windows helper could not start: ${error.message}`)));
     // "close" comes after stderr is fully read, which is where PowerShell says why it refused the script.
-    child.on("close", (code) => this.#onExit(child, exitError(code, this.#stderr)));
+    child.on("close", (code) => {
+      const error = exitError(code, this.#stderr);
+      if (error.code === ANTIVIRUS_BLOCKED_CODE) this.#blocked = error;
+      this.#onExit(child, error);
+    });
     await this.#send("ping", {}, this.#options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS);
   }
 

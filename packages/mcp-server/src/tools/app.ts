@@ -1,4 +1,5 @@
 import { toolFailure, toolSuccess, evaluateSafety, type AppOpenResult, type ToolResult } from "@osseo/core";
+import { desktopBlocked } from "../desktop-block.js";
 import { URL_OPEN_BROWSERS, type UrlOpenResult } from "@osseo/os-linux";
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
@@ -65,7 +66,8 @@ export function createAppTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
         if (!data.opened) {
           return toolFailure({ tool: "app.open", riskLevel: "low", error: { code: "open_failed", message: data.reason }, observations: [data.reason] });
         }
-        return toolSuccess({ tool: "app.open", riskLevel: "low", data, observations: ["Launched app; verify its window appeared before acting on it."] });
+        const blocked = await desktopBlocked(context);
+        return toolSuccess({ tool: "app.open", riskLevel: "low", data, observations: blocked === undefined ? ["Launched app; verify its window appeared before acting on it."] : ["Launched the app, but Osseo cannot see or use its window.", blocked] });
       } catch (e) {
         return toolFailure({ tool: "app.open", riskLevel: "low", error: { code: "open_failed", message: e instanceof Error ? e.message : "Open failed" } });
       }

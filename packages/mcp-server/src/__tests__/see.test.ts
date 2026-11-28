@@ -303,3 +303,23 @@ describe("see on a browser that is not the agent's own", () => {
     expect((await run(fake({ app: "firefox" }), { picture: "none" })).data.picture).toBe("none");
   });
 });
+
+describe("see while antivirus blocks the desktop", () => {
+  const blockedContext = (browser?: unknown) => {
+    const context = fake({ active: false, ...(browser === undefined ? {} : { browser }) });
+    (context.linux as unknown as { getActiveWindow: () => Promise<unknown> }).getActiveWindow = async () => ({ supported: false, reason: "helper_blocked_by_antivirus: Antivirus blocked the helper." });
+    return context;
+  };
+
+  it("fails with the antivirus code when there is no page to read", async () => {
+    expect((await run(blockedContext())).error!.code).toBe("helper_blocked_by_antivirus");
+  });
+
+  it("still reads the agent's own page, and says first that it is not the screen", async () => {
+    const browser = { state: async () => ({ url: "file:///f.html", title: "Form" }), snapshot: async () => ({ url: "file:///f.html", title: "Form", elements: [{ ref: "s1-e1", role: "button", name: "Go", tag: "button" }], text: "", truncated: false }), describe: async () => ({ sensitiveField: false }) };
+    const result = await run(blockedContext(browser), { picture: "none" });
+    expect(result.ok).toBe(true);
+    expect(result.observations[0]).toContain("NOT the screen");
+    expect(result.observations).toContain("Antivirus blocked the helper.");
+  });
+});

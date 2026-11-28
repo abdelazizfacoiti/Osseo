@@ -179,6 +179,15 @@ describe("when antivirus blocks the helper", () => {
     expect(probe.ok === false && probe.reason).toContain("Antivirus blocked");
   });
 
+  it("does not start the blocked helper again", async () => {
+    const options = await fakeProgram(`require("fs").appendFileSync(__filename + ".starts", "x"); ${blocked}`);
+    const helper = new WindowsHelperProcess(options);
+    helpers.push(helper);
+    for (let call = 0; call < 3; call += 1) await expect(helper.request("window.active")).rejects.toMatchObject({ code: "helper_blocked_by_antivirus" });
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(`${options.command.args[0]}.starts`, "utf8")).toBe("x");
+  });
+
   it("keeps other failures as they are, and passes when the helper answers", async () => {
     expect(await probeWindowsDesktop(await fakeProgram("process.exit(2)"))).toMatchObject({ ok: false, code: "helper_exited" });
     expect(await probeWindowsDesktop(await fakeProgram(FAKE))).toEqual({ ok: true });

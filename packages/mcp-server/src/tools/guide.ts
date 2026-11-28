@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
 import { stat } from "node:fs/promises";
 import { readRunState, toolFailure, toolSuccess, type OverlayTargetBinding, type RunStateSnapshot, type ToolResult } from "@osseo/core";
 import { z } from "zod";
@@ -335,7 +336,10 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
       const current = await context.linux.getActiveWindow().catch(() => undefined);
       const active = current?.activeWindow ?? {};
       const windowId = input.windowId ?? active.windowId;
-      if (windowId === undefined) return fail("active_window_unavailable", "No active window, and no windowId was given.");
+      if (windowId === undefined) {
+        const blocked = await desktopBlocked(context);
+        return blocked === undefined ? fail("active_window_unavailable", "No active window, and no windowId was given.") : fail(DESKTOP_BLOCKED_CODE, blocked);
+      }
 
       const placed: Array<{ bounds: Bounds; source: "bounds" | "screenshot" | "label" }> = [];
       for (const [index, step] of input.steps.entries()) {

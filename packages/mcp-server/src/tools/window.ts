@@ -1,4 +1,5 @@
 import { toolFailure, toolSuccess, evaluateSafety, type WindowListResult, type WindowFocusResult, type DesktopWindowContext, type ToolResult } from "@osseo/core";
+import { blockedMessage, DESKTOP_BLOCKED_CODE } from "../desktop-block.js";
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
 import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner.js";
@@ -60,6 +61,8 @@ export function createWindowTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
       if (!safety.allowed) return failure("window.list", safety);
       try {
         const data = await context.linux.listWindows({ limit: input.limit ?? 20, includeTitles: input.includeTitles ?? true });
+        const blocked = data.supported === false ? blockedMessage(data.reason) : undefined;
+        if (blocked !== undefined) return toolFailure({ tool: "window.list", riskLevel: "low", error: { code: DESKTOP_BLOCKED_CODE, message: blocked } });
         return toolSuccess({ tool: "window.list", riskLevel: "low", data, observations: ["Listed windows."] });
       } catch (e) {
         return toolFailure({ tool: "window.list", riskLevel: "low", error: { code: "list_failed", message: e instanceof Error ? e.message : "List failed" } });

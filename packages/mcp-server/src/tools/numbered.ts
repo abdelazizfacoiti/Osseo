@@ -8,6 +8,7 @@ import { observeStructure } from "../see-diff.js";
 import { sameBounds } from "../screenshot-registry.js";
 import { lookupTarget, viewForWindow, type SeenView, type TargetLookup, type ViewTarget } from "../view-registry.js";
 import { browserIsTarget, currentWindowBounds } from "./see.js";
+import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
 
 /**
  * The numbered actions. Each resolves a number from `see` (or plain coordinates) and calls an
@@ -98,6 +99,12 @@ function center(target: Extract<ViewTarget, { kind: "screen" }>): { x: number; y
 }
 
 /** The window for a bare-coordinate or no-number action: the active one. */
+/** There is no window to act in: say why. A blocked desktop is not "no window". */
+async function noWindow(context: OsseoMcpContext, tool: string, message: string): Promise<ToolResult> {
+  const blocked = await desktopBlocked(context);
+  return blocked === undefined ? fail(tool, "active_window_unavailable", message) : fail(tool, DESKTOP_BLOCKED_CODE, blocked);
+}
+
 async function activeWindowFor(context: OsseoMcpContext): Promise<{ windowId?: string; appName?: string; title?: string; pid?: number } | undefined> {
   const active = (await context.linux.getActiveWindow().catch(() => undefined))?.activeWindow;
   if (active === undefined) return undefined;
@@ -287,7 +294,7 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       const wantsRight = input.button === "right";
       if (input.n === undefined) {
         const window = await activeWindowFor(context);
-        if (window === undefined) return fail("click", "active_window_unavailable", "No active window to click in.");
+        if (window === undefined) return noWindow(context, "click", "No active window to click in.");
         const basis = { windowId: window.windowId };
         const at = await toScreenPoint(context, window.windowId, input.x!, input.y!, input.space);
         if (!at.ok) return fail("click", "view_stale", at.message);
@@ -335,7 +342,7 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       };
       if (input.n === undefined) {
         const window = await activeWindowFor(context);
-        if (window === undefined) return fail("type", "active_window_unavailable", "No active window to type into.");
+        if (window === undefined) return noWindow(context, "type", "No active window to type into.");
         const typed = await callGoverned(context, "desktop.type_text", { text: input.text, activeWindow: window, ...pass });
         return pressReturn(typed, { activeWindow: window }, { windowId: window.windowId });
       }
@@ -371,7 +378,7 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
     summary: "Press keys",
     async handler(input, context) {
       const window = await activeWindowFor(context);
-      if (window === undefined) return fail("key", "active_window_unavailable", "No active window to send keys to.");
+      if (window === undefined) return noWindow(context, "key", "No active window to send keys to.");
       return settle("key", await callGoverned(context, "desktop.hotkey", { ...(input.sequence !== undefined ? { sequence: input.sequence } : { keys: typeof input.keys === "string" ? [input.keys] : input.keys! }), ...(input.repeat === undefined ? {} : { repeat: input.repeat }), activeWindow: window, ...passArgs(input) }), context, { windowId: window.windowId });
     }
   });
@@ -393,7 +400,7 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
         return settle("scroll", await callGoverned(context, "desktop.pointer", { ...base, ...center(found.target), target: { windowId: found.target.windowId } }), context, { view: found.view }, false);
       }
       const window = await activeWindowFor(context);
-      if (window === undefined) return fail("scroll", "active_window_unavailable", "No active window to scroll.");
+      if (window === undefined) return noWindow(context, "scroll", "No active window to scroll.");
       const at = input.x === undefined ? undefined : await toScreenPoint(context, window.windowId, input.x, input.y!, input.space);
       if (at !== undefined && !at.ok) return fail("scroll", "view_stale", at.message);
       return settle("scroll", await callGoverned(context, "desktop.pointer", { ...base, ...(at === undefined ? {} : { x: at.x, y: at.y }), activeWindow: window }), context, { windowId: window.windowId }, false);
@@ -429,7 +436,7 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       const to = await point(input.toN, input.toX, input.toY);
       if ("ok" in to) return to;
       const window = windowId !== undefined ? { target: { windowId } } : { activeWindow: await activeWindowFor(context) };
-      if ("activeWindow" in window && window.activeWindow === undefined) return fail("drag", "active_window_unavailable", "No active window to drag in.");
+      if ("activeWindow" in window && window.activeWindow === undefined) return noWindow(context, "drag", "No active window to drag in.");
       const activeId = "activeWindow" in window ? window.activeWindow?.windowId : undefined;
       return settle("drag", await callGoverned(context, "desktop.pointer", { action: "drag", startX: from.x, startY: from.y, endX: to.x, endY: to.y, ...window, ...passArgs(input) }), context, seenView !== undefined ? { view: seenView } : { windowId: activeId });
     }
@@ -535,7 +542,10 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
     properties: {},
     summary: "Read status",
     async handler(_input, context) {
-      return finish("status", await callGoverned(context, "agent.status", {}), false);
+      const result = await finish("status", await callGoverned(context, "agent.status", {}), false);
+      const blocked = await desktopBlocked(context);
+      if (blocked === undefined || !result.ok) return result;
+      return { ...result, data: { ...(result.data as object), desktop: { available: false, code: DESKTOP_BLOCKED_CODE, reason: blocked } }, observations: [...result.observations, blocked] };
     }
   });
 

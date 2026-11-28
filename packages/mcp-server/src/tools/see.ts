@@ -5,6 +5,7 @@ import type { OsseoMcpContext } from "../context.js";
 import { safetyContext } from "../context.js";
 import { callGoverned } from "../nested.js";
 import { isAgentBrowserWindow } from "../agent-window.js";
+import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
 import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner.js";
 import { rememberView, setPicture, type Box, type SeenView, type ViewTarget } from "../view-registry.js";
 import { drawMarks, MAX_MARKS, type PictureMark } from "./see-marks.js";
@@ -276,6 +277,7 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
       const browser = context.linux.browser;
       const page = await browser?.state().catch(() => undefined);
       const active = await currentActive(context);
+      const blocked = active === undefined ? await desktopBlocked(context) : undefined;
 
       // The agent's own browser page: asked for by window, or the active window is that page (or no window system at all).
       let useDom = false;
@@ -292,6 +294,9 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
       if (!useDom) {
         window = window ?? await resolveWindow(context, input.window);
         if (window === undefined) {
+          if (blocked !== undefined) {
+            return toolFailure({ tool: "see", riskLevel: "medium", error: { code: DESKTOP_BLOCKED_CODE, message: blocked }, observations: ["No screen was read."] });
+          }
           return toolFailure({
             tool: "see",
             riskLevel: "medium",
@@ -316,6 +321,9 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
           return toolFailure({ tool: "see", riskLevel: safety.riskLevel, error: { code: "safety_blocked", message: "Looking at this app is blocked by policy.", details: { reasons: safety.reasons } }, observations: safety.reasons });
         }
       }
+
+      // With the desktop blocked, only the agent's own page can be read. It must not pass for the person's screen.
+      if (blocked !== undefined) observations.push("This is the agent's own browser page, NOT the screen: desktop control is blocked, so no other window can be seen.", blocked);
 
       let source: Source = "none";
       let elements: Element[] = [];
