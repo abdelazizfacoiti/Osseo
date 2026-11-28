@@ -33,33 +33,35 @@ function Invoke-Step([int]$Number, [string]$Title, [string]$Program, [string[]]$
     if ($code -ne 0) { throw ($Title + " failed (exit " + $code + "). Fix the error above, then run this script again.") }
 }
 
-# Adds "overlay": { "windows": true } and keeps every other setting. Written without a byte order mark.
+# Turns on the cards, the coloured screen edge and the click ring. A setting already in config.json is kept,
+# and every other setting stays. Written without a byte order mark.
 function Enable-Cards {
     $dir = Join-Path $env:APPDATA "osseo"
     $file = Join-Path $dir "config.json"
     $utf8 = New-Object System.Text.UTF8Encoding($false)
-    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        try {
+            $config = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
+        } catch {
+            Say ("Cards were not changed: " + $file + " is not valid JSON.")
+            return
+        }
+    } else {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        [System.IO.File]::WriteAllText($file, '{ "schemaVersion": 1, "overlay": { "windows": true } }', $utf8)
-        Say "Cards are on."
-        return
-    }
-    try {
-        $config = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
-    } catch {
-        Say ("Cards were not changed: " + $file + " is not valid JSON.")
-        return
+        $config = '{ "schemaVersion": 1 }' | ConvertFrom-Json
     }
     if ($null -eq $config.PSObject.Properties["overlay"]) {
         $config | Add-Member -NotePropertyName overlay -NotePropertyValue (New-Object PSObject)
     }
-    if ($null -ne $config.overlay.PSObject.Properties["windows"]) {
-        Say ('Cards setting kept: "windows": ' + ([string]$config.overlay.windows).ToLowerInvariant() + " in " + $file)
-        return
+    $wanted = [ordered]@{ windows = $true; frame = "always"; targetRing = $true }
+    foreach ($name in $wanted.Keys) {
+        if ($null -eq $config.overlay.PSObject.Properties[$name]) {
+            $config.overlay | Add-Member -NotePropertyName $name -NotePropertyValue $wanted[$name]
+        }
     }
-    $config.overlay | Add-Member -NotePropertyName windows -NotePropertyValue $true
     [System.IO.File]::WriteAllText($file, ($config | ConvertTo-Json -Depth 20), $utf8)
-    Say "Cards are on."
+    if ($config.overlay.windows -eq $true) { Say ("Cards are on. Settings are in " + $file) }
+    else { Say ('Cards setting kept: "windows": false in ' + $file) }
 }
 
 try {

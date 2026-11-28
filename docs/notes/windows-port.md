@@ -22,6 +22,11 @@ self-test still passed, because it only uses the headless browser. The agent bro
 desktop passes below were on another machine. Fix it by a false-positive report or a signed helper, never by
 disguising the script or asking for an exclusion.
 
+**Card buttons (2026-11-28):** until this date no card button could work. The handlers were made with
+`GetNewClosure()`, which gives a script block its own script scope, so `$script:LastDownReal` was always empty and
+every press, real or not, was refused. That is why no real click on Stop ever arrived, and why the synthetic-click
+check passed. A handler now gets the hook's table and the event function as captured locals.
+
 ## Windows desktop (W2)
 
 `packages/os-windows` fills the same contract as the Linux adapter. TypeScript holds the logic; one
@@ -69,7 +74,7 @@ the Linux renderer. Without the variable nothing changes: the headless renderer 
   stays off and reports `overlay_input_guard_unavailable`, so no card with buttons appears.
 - **Start-up.** The process starts in the background; a cold PowerShell start can take 10 to 20 seconds. Cards
   appear once it is up. Until then an action shows no card and does not wait for one.
-- **Not drawn:** the pointer, ring, highlight, frame and pill primitives. The cards work without them. Cards go
+- **Drawn:** the edge frame (four click-through strips) and the click ring. **Not drawn:** the pointer, highlight and pill primitives. Cards go
   on the primary display only. A card without buttons passes clicks through.
 - **Switch.** The cards turn on with `"windows": true` under `"overlay"` in `config.json`, or with
   `OSSEO_WINDOWS_OVERLAY=1`. `overlay.mode` is `always`, `on_change` or `off`; there is no true/false switch for

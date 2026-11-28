@@ -23,7 +23,7 @@
 Windows, mouse, keyboard, screenshots, clipboard and window reading all go through one PowerShell helper,
 `windows-helper.ps1`. On a fresh Windows 11 with Defender definitions of 27 November 2026, Defender's script scan
 refused it as `HackTool:PowerShell/EmpireGetScreenshot.C`: the screenshot code resembles a module of the Empire
-attack toolkit. While it is blocked, none of the desktop tools work. Files, shell and the agent's own browser do.
+attack toolkit. While it is blocked, none of the desktop tools work. The agent's own browser does. (Osseo's file and shell tools are only in the full tool profile.)
 `osseo doctor` and `osseo setup guide` say so (`helper_blocked_by_antivirus`).
 
 The desktop checks passed on Windows 11 on 16 November 2026, on a different machine. Keep your antivirus on and do

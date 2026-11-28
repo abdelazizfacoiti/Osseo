@@ -53,6 +53,8 @@ describe("scripts/install-from-source.ps1", () => {
     expect(source).toContain('"-Force"');
     expect(text).toContain("(-not $Force) -and ($installed -eq $version)");
     expect(source).toContain("Cards setting kept");
+    expect(source).toContain('frame = "always"; targetRing = $true');
+    expect(source).toContain("if ($null -eq $config.overlay.PSObject.Properties[$name])");
     expect(source).toContain("UTF8Encoding($false)");
   });
 

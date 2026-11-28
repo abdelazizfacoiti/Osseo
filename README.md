@@ -74,7 +74,7 @@ cd Osseo
 powershell -ExecutionPolicy Bypass -File scripts\install-from-source.ps1
 ```
 
-It takes a few minutes, installs to `%LOCALAPPDATA%\Osseo`, turns on the on-screen cards and ends with a check that tells you what works. Run it again after `git pull` to update. If you run the steps by hand, use `npm.cmd`: a fresh Windows blocks the `npm` script.
+It takes a few minutes, installs to `%LOCALAPPDATA%\Osseo`, turns on the on-screen cards, the colored screen edge and the click ring, and ends with a check that tells you what works. Run it again after `git pull` to update. If you run the steps by hand, use `npm.cmd`: a fresh Windows blocks the `npm` script.
 
 **Open a new terminal**, connect your client and restart it:
 
@@ -84,7 +84,7 @@ osseo integrations claude add --apply   # or: codex, cursor, opencode, copilot, 
 
 A real mouse click on a card's **Stop** button is not yet confirmed on Windows, so keep `osseo agent stop` ready (`osseo agent resume --stop` lets the agent continue). `osseo doctor` shows whether desktop control starts. Connecting a client from an installed Windows build is still being tested, so please [report](https://github.com/abdelazizfacoiti/Osseo/issues) what fails.
 
-Not on Windows yet: reading text from the screen (OCR), the colored screen edge and the ring around click targets. See [platforms](docs/platforms.md).
+Not on Windows yet: reading text from the screen (OCR). See [platforms](docs/platforms.md).
 
 ## What you see
 
