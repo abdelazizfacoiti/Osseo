@@ -239,8 +239,10 @@ export class BrowserSession implements BrowserAutomation {
   #targetId: string | undefined;
   #headless = false;
   #sharedBrowser = false;
+  readonly #platform: NodeJS.Platform;
 
-  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv }) {
+  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform }) {
+    this.#platform = options.platform ?? process.platform;
     this.#osseoDir = options.osseoDir;
     this.#env = options.env ?? process.env;
     this.#executable = options.executable ?? findChromeExecutable(this.#env);
@@ -441,6 +443,7 @@ export class BrowserSession implements BrowserAutomation {
       const navigated = await this.navigate({ action: "goto", url: input.url });
       if (!navigated.ok) return { opened: false, url: navigated.url ?? "", title: navigated.title ?? "", headless: this.#headless, reason: navigated.reason ?? "navigation_failed" };
     }
+    await this.#raise();
     const state = await this.#pageState();
     return { opened: true, ...state, headless: this.#headless };
   }
@@ -448,6 +451,28 @@ export class BrowserSession implements BrowserAutomation {
   async state(): Promise<{ url: string; title: string } | undefined> {
     if (this.#connection === undefined || this.#connection.closed || this.#sessionId === undefined) return undefined;
     try { return await this.#pageState(); } catch { return undefined; }
+  }
+
+  /**
+   * Windows only: shows the agent's window when it is behind others, so the person sees what is being done.
+   * Windows does not let a background process take the front, and Page.bringToFront only switches tabs;
+   * restoring a minimized window does bring it forward. Nothing happens when the page already has focus.
+   */
+  async #raise(): Promise<void> {
+    if (this.#platform !== "win32" || this.#headless || this.#connection === undefined || this.#sessionId === undefined) return;
+    try {
+      if (await this.#evaluate<boolean>("document.hasFocus()") === true) return;
+      await this.#connection.send("Page.bringToFront", {}, this.#sessionId, 3_000);
+      const found = await this.#connection.send("Browser.getWindowForTarget", { targetId: this.#targetId }, undefined, 3_000) as { windowId: number; bounds?: { windowState?: string } };
+      const state = found.bounds?.windowState === "minimized" ? "normal" : (found.bounds?.windowState ?? "normal");
+      const set = (windowState: string) => this.#connection!.send("Browser.setWindowBounds", { windowId: found.windowId, bounds: { windowState } }, undefined, 3_000);
+      await set("minimized");
+      await set("normal");
+      // Chrome accepts a maximized or full screen state only from normal.
+      if (state !== "normal") await set(state);
+    } catch {
+      /* Showing the window is a courtesy; the action itself does not depend on it. */
+    }
   }
 
   async processId(): Promise<number | undefined> {
@@ -487,6 +512,7 @@ export class BrowserSession implements BrowserAutomation {
       return { x: fr.left + frame.clientLeft + cx, y: fr.top + frame.clientTop + cy };
     })()`);
     if (point === undefined || "error" in point) return { ok: false, reason: point === undefined ? "click_failed" : point.error };
+    await this.#raise();
     const before = await this.#pageStateIfKnown();
     const beforeFingerprint = await this.#fingerprintIfKnown();
     const known = await this.#pageTargets();
@@ -521,6 +547,7 @@ export class BrowserSession implements BrowserAutomation {
       return 'ok';
     })()`);
     if (focused !== "ok") return { ok: false, reason: focused ?? "type_failed" };
+    await this.#raise();
     if (input.text.length > 0) await this.#connection.send("Input.insertText", { text: input.text }, this.#sessionId);
     if (input.submit === true) {
       const navigation = this.#watchNavigation();
