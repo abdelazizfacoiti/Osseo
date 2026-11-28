@@ -54,7 +54,7 @@ $script:TimelinePrefix = 'osseo-timeline-'
 $script:Commands = @('hello', 'capabilities', 'show', 'update', 'dismiss', 'clear', 'emergency_hide', 'state', 'events', 'close')
 $script:Placements = @('top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right')
 $script:Limitations = @(
-  'Primitives such as rings, pointers, highlights and pills are not drawn.',
+  'The edge frame and the click ring are drawn; pointers, highlights and pills are not.',
   'Cards are placed on the primary display only.',
   'Buttons act only on a real mouse press. Keyboard, touch, UI Automation and injected input are refused.',
   'Cards without buttons pass clicks through.',
@@ -85,8 +85,9 @@ $script:DockRect = @{ Left = 0.0; Top = 0.0; Width = 0.0; Height = 0.0 }
 $script:DockRelease = $null
 $script:Hook = [IntPtr]::Zero
 $script:HookProc = $null
-$script:LastDownReal = $false
-$script:LastUpReal = $false
+# What the mouse hook last saw. A table, so the button handlers can hold it (see Add-OvButton).
+$script:PressGuard = @{ DownReal = $false; UpReal = $false }
+$script:Marks = @{}
 $script:Pump = $null
 $script:ReaderShell = $null
 $script:ReaderSpace = $null
@@ -220,6 +221,9 @@ function Get-OvAck([string]$command, [string]$acknowledgement, $overlayId, [stri
     if ($card.Interactive) { $interactive += 1 }
     if ($card.Window.ActualWidth -gt 0 -and $card.Window.ActualHeight -gt 0) { $ready += 1 }
   }
+  # A mark (edge or ring) is a live surface too.
+  $visible += $script:Marks.Count
+  $ready += $script:Marks.Count
   $ack = @{}
   $ack['command'] = $command
   $ack['acknowledgement'] = $acknowledgement
@@ -229,7 +233,7 @@ function Get-OvAck([string]$command, [string]$acknowledgement, $overlayId, [stri
   $ack['transparentWindowCount'] = $visible
   $ack['drawReadyCount'] = $ready
   $ack['visible'] = ($visible -gt 0 -and $ready -gt 0)
-  $ack['liveSurfaceRegistered'] = ($null -ne $overlayId -and $script:Cards.ContainsKey([string]$overlayId))
+  $ack['liveSurfaceRegistered'] = ($null -ne $overlayId -and ($script:Cards.ContainsKey([string]$overlayId) -or $script:Marks.ContainsKey([string]$overlayId)))
   if ($null -ne $overlayId) { $ack['overlayId'] = [string]$overlayId }
   $ack['reason'] = $reason
   $ack['requestId'] = $requestId
@@ -336,6 +340,10 @@ function Invoke-OvShowOrUpdate([string]$id, [string]$command, $payload) {
   }
   $type = Get-OvStr $payload 'type'
   if ($null -eq $type) { $type = 'widget' }
+  if ($type -ceq 'frame' -or $type -ceq 'target_ring') {
+    Invoke-OvShowMark $id $command $overlayId $type $body
+    return
+  }
   if ($type -cne 'widget') {
     Send-OvReply $id $false $null 'overlay_primitive_unsupported'
     return
@@ -367,10 +375,7 @@ function Invoke-OvShowOrUpdate([string]$id, [string]$command, $payload) {
     }
   }
   $content = Build-OvContent $card $body
-  if (Test-OvDockCard $card) {
-    Start-OvDock
-    $content = New-OvDockScroll $content
-  }
+  if (Test-OvDockCard $card) { Start-OvDock }
   $card.UpdatedAt = Get-OvNow
   if ($null -eq $card.Window) { $card.Window = New-OvWindow }
   $card.Window.Content = $content
@@ -398,16 +403,19 @@ function Invoke-OvShowOrUpdate([string]$id, [string]$command, $payload) {
 
 function Invoke-OvDismiss([string]$id, $overlayId) {
   if ($null -ne $overlayId -and $script:Cards.ContainsKey([string]$overlayId)) { Remove-OvCard $script:Cards[[string]$overlayId] }
+  if ($null -ne $overlayId) { Remove-OvMark ([string]$overlayId) }
   Send-OvReply $id $true (Get-OvAck 'dismiss' 'dismissed' $overlayId 'wpf_overlay_dismissed' $id) $null
 }
 
 function Invoke-OvClearAll([string]$id) {
   foreach ($card in @($script:Order.ToArray())) { Remove-OvCard $card }
+  Remove-OvAllMarks
   Send-OvReply $id $true (Get-OvAck 'clear' 'cleared' $null 'wpf_overlays_cleared' $id) $null
 }
 
 function Invoke-OvEmergencyHide([string]$id) {
   foreach ($card in @($script:Order.ToArray())) { Remove-OvCard $card }
+  Remove-OvAllMarks
   Release-OvDockNow
   $script:EmergencyHidden = $true
   Send-OvReply $id $true (Get-OvAck 'emergency_hide' 'emergency_hidden' $null 'wpf_emergency_hidden' $id) $null
@@ -523,7 +531,7 @@ function Install-OvPressGuard {
           # MSLLHOOKSTRUCT: pt (8 bytes), mouseData (4), flags (4) at offset 12.
           $flags = [System.Runtime.InteropServices.Marshal]::ReadInt32($lParam, 12)
           $real = (([uint32]$flags -band [uint32]3) -eq 0)
-          if ($message -eq 0x0201) { $script:LastDownReal = $real } else { $script:LastUpReal = $real }
+          if ($message -eq 0x0201) { $script:PressGuard.DownReal = $real } else { $script:PressGuard.UpReal = $real }
         }
       }
     } catch { }
@@ -647,10 +655,119 @@ function Publish-OvEvent($card, [string]$eventName) {
 
 function Stop-Overlay {
   foreach ($card in @($script:Order.ToArray())) { Remove-OvCard $card }
+  Remove-OvAllMarks
   Release-OvDockNow
   Remove-OvPressGuard
   if ($null -ne $script:Pump) { $script:Pump.Stop() }
   [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+}
+
+# ---- Marks: the coloured screen edge and the ring around a click target. Always click-through. ---------------------
+
+function Get-OvMarkBrush($style) {
+  $semantic = Get-OvStr $style 'semantic'
+  if ($semantic -ceq 'info') { return New-OvRgb 59 130 246 }
+  if ($semantic -ceq 'success') { return New-OvRgb 34 197 94 }
+  if ($semantic -ceq 'warning') { return New-OvRgb 245 158 11 }
+  if ($semantic -ceq 'danger') { return New-OvRgb 239 68 68 }
+  return New-OvRgb 128 136 152
+}
+
+function New-OvMarkWindow([double]$left, [double]$top, [double]$width, [double]$height, $content, $fill) {
+  $window = New-OvWindow
+  $window.SizeToContent = [System.Windows.SizeToContent]::Manual
+  $window.MinWidth = 0
+  $window.MinHeight = 0
+  $window.Width = [Math]::Max(1.0, $width)
+  $window.Height = [Math]::Max(1.0, $height)
+  if ($null -ne $fill) { $window.Background = $fill }
+  if ($null -ne $content) { $window.Content = $content }
+  $window.Show()
+  Set-OvWindowFlags $window $false
+  $window.Left = $left
+  $window.Top = $top
+  return $window
+}
+
+function Remove-OvMark([string]$overlayId) {
+  if (-not $script:Marks.ContainsKey($overlayId)) { return }
+  $mark = $script:Marks[$overlayId]
+  [void]$script:Marks.Remove($overlayId)
+  if ($null -ne $mark.Timer) { $mark.Timer.Stop() }
+  foreach ($window in $mark.Windows) { $window.Close() }
+}
+
+function Remove-OvAllMarks {
+  foreach ($overlayId in @($script:Marks.Keys)) { Remove-OvMark $overlayId }
+}
+
+# Where a ring goes, in screen pixels: the middle of a region, or a point. $null when the binding has neither.
+function Get-OvMarkTarget($target) {
+  $bounds = Get-OvDict $target 'bounds'
+  if ($null -ne $bounds) {
+    $w = Get-OvDbl $bounds 'width'
+    $h = Get-OvDbl $bounds 'height'
+    $x = Get-OvDbl $bounds 'x'
+    $y = Get-OvDbl $bounds 'y'
+    if ($null -ne $w -and $null -ne $h -and $null -ne $x -and $null -ne $y) { return @{ x = $x + $w / 2; y = $y + $h / 2 } }
+  }
+  $point = Get-OvDict $target 'point'
+  if ($null -ne $point) {
+    $x = Get-OvDbl $point 'x'
+    $y = Get-OvDbl $point 'y'
+    if ($null -ne $x -and $null -ne $y) { return @{ x = $x; y = $y } }
+  }
+  return $null
+}
+
+function Invoke-OvShowMark([string]$id, [string]$command, [string]$overlayId, [string]$type, $body) {
+  $brush = Get-OvMarkBrush (Get-OvDict $body 'style')
+  $windows = New-Object System.Collections.ArrayList
+  $at = $null
+  if ($type -ceq 'target_ring') {
+    $at = Get-OvMarkTarget (Get-OvDict $body 'target')
+    if ($null -eq $at) {
+      Send-OvReply $id $false $null 'overlay_target_missing'
+      return
+    }
+  }
+  Remove-OvMark $overlayId
+  if ($type -ceq 'frame') {
+    # Four thin strips, so no window ever covers the work area.
+    $w = [System.Windows.SystemParameters]::PrimaryScreenWidth
+    $h = [System.Windows.SystemParameters]::PrimaryScreenHeight
+    $t = 5.0
+    [void]$windows.Add((New-OvMarkWindow 0 0 $w $t $null $brush))
+    [void]$windows.Add((New-OvMarkWindow 0 ($h - $t) $w $t $null $brush))
+    [void]$windows.Add((New-OvMarkWindow 0 $t $t ($h - 2 * $t) $null $brush))
+    [void]$windows.Add((New-OvMarkWindow ($w - $t) $t $t ($h - 2 * $t) $null $brush))
+  } else {
+    $size = 56.0
+    $ellipse = New-Object System.Windows.Shapes.Ellipse
+    $ellipse.Stroke = $brush
+    $ellipse.StrokeThickness = 4
+    $window = New-OvMarkWindow (-32000) (-32000) $size $size $ellipse $null
+    # Screen pixels to WPF units, for a display that is not at 100 percent.
+    $scale = Get-OvDeviceScale $window
+    if ($null -eq $scale -or $scale -le 0) { $scale = 1.0 }
+    $window.Left = $at.x / $scale - $size / 2
+    $window.Top = $at.y / $scale - $size / 2
+    [void]$windows.Add($window)
+  }
+  $ttl = Get-OvInt $body 'ttlMs' 300000
+  $timer = New-Object System.Windows.Threading.DispatcherTimer
+  $timer.Interval = [TimeSpan]::FromMilliseconds([Math]::Max(200, [Math]::Min(300000, $ttl)))
+  $timer.Tag = $overlayId
+  $timer.Add_Tick({ param($sender, $eventArgs) Remove-OvMark ([string]$sender.Tag) })
+  $timer.Start()
+  $script:Marks[$overlayId] = @{ Windows = $windows; Timer = $timer }
+  $script:EmergencyHidden = $false
+  if ($command -ceq 'show') {
+    $ack = Get-OvAck $command 'visible' $overlayId 'wpf_overlay_shown' $id
+  } else {
+    $ack = Get-OvAck $command 'updated' $overlayId 'wpf_overlay_updated' $id
+  }
+  Send-OvReply $id $true $ack $null
 }
 
 # ---- Dock: a strip that reserves work area with the shell (SHAppBarMessage), like the taskbar -----------------------
@@ -825,14 +942,6 @@ function Release-OvDockNow {
     $script:DockOwner.Close()
     $script:DockOwner = $null
   }
-}
-
-function New-OvDockScroll($content) {
-  $scroll = New-Object System.Windows.Controls.ScrollViewer
-  $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
-  $scroll.HorizontalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Disabled
-  $scroll.Content = $content
-  return $scroll
 }
 
 function Set-OvDockPlacement($card, [double]$x, [double]$y, [double]$width, [double]$height) {
@@ -1091,22 +1200,32 @@ function Add-OvButton($footer, $c, $card, [bool]$wantInteractive) {
   $button.IsTabStop = $false
   $button.IsEnabled = $enabled
   # A press counts only when the hook saw the down and the up as real (not injected).
+  # A handler made with GetNewClosure has its own script scope: it reaches the hook's flags and the event function
+  # only through these two locals, which the closure captures.
+  $guard = $script:PressGuard
+  $publish = (Get-Item -LiteralPath 'function:Publish-OvEvent').ScriptBlock
   $press = @{ Down = $false; Up = $false }
   $button.Add_PreviewMouseLeftButtonDown(({
     param($sender, $eventArgs)
-    $press.Down = [bool]$script:LastDownReal
+    $press.Down = [bool]$guard.DownReal
   }).GetNewClosure())
   $button.Add_PreviewMouseLeftButtonUp(({
     param($sender, $eventArgs)
-    $press.Up = [bool]$script:LastUpReal
+    $press.Up = [bool]$guard.UpReal
   }).GetNewClosure())
   $name = $eventName
   $button.Add_Click(({
     param($sender, $eventArgs)
-    $real = ($press.Down -and $press.Up)
+    $downReal = $press.Down
+    $upReal = $press.Up
     $press.Down = $false
     $press.Up = $false
-    if ($real) { Publish-OvEvent $card $name }
+    if ($downReal -and $upReal) {
+      & $publish $card $name
+    } else {
+      # Says why a press did nothing: keyboard, UI Automation or injected input.
+      [Console]::Error.WriteLine('press refused for ' + $name + ': down real ' + $downReal + ', up real ' + $upReal)
+    }
   }).GetNewClosure())
   [void]$footer.Children.Add($button)
   if ($enabled) { return 1 }
@@ -1156,15 +1275,40 @@ function Build-OvContent($card, $body) {
   $wantInteractive = Get-OvFlag $interaction 'interactive'
 
   $stack = New-Object System.Windows.Controls.StackPanel
-  [void]$stack.Children.Add((New-OvText (Get-OvClip (Get-OvStr $body 'title') 200) 15 $true $script:Ink))
+  $title = New-OvText (Get-OvClip (Get-OvStr $body 'title') 200) 15 $true $script:Ink
+  $header = New-Object System.Windows.Controls.DockPanel
+  # The close button, by the Linux rule: a dismissible card that allows dismissed or hide. It needs a real press too.
+  $closeEvent = $null
+  if (Get-OvFlag $interaction 'dismissible') {
+    if ($card.AllowedEvents -ccontains 'dismissed') { $closeEvent = 'dismissed' } elseif ($card.AllowedEvents -ccontains 'hide') { $closeEvent = 'hide' }
+  }
+  $closeCount = 0
+  if ($null -ne $closeEvent) {
+    $corner = New-Object System.Windows.Controls.StackPanel
+    $component = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $component['type'] = 'button'
+    $component['label'] = [string][char]0x00D7
+    $component['event'] = $closeEvent
+    $closeCount = Add-OvButton $corner $component $card $wantInteractive
+    if ($corner.Children.Count -gt 0) {
+      $closeButton = $corner.Children[0]
+      $corner.Children.Clear()
+      $closeButton.MinWidth = 26
+      $closeButton.Padding = New-OvThickness 6 0 6 1
+      $closeButton.Margin = New-OvThickness 8 0 0 0
+      $closeButton.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
+      [System.Windows.Controls.DockPanel]::SetDock($closeButton, [System.Windows.Controls.Dock]::Right)
+      [void]$header.Children.Add($closeButton)
+    }
+  }
+  [void]$header.Children.Add($title)
   $footer = New-Object System.Windows.Controls.StackPanel
   $footer.Orientation = [System.Windows.Controls.Orientation]::Horizontal
-  $buttons = 0
+  $buttons = $closeCount
   foreach ($component in (Get-OvItems $body 'components')) {
     if ($component -isnot [System.Collections.Generic.Dictionary[string,object]]) { continue }
     $buttons += (Add-OvComponent $stack $footer $component $card $wantInteractive)
   }
-  if ($footer.Children.Count -gt 0) { [void]$stack.Children.Add($footer) }
   $card.Interactive = ($wantInteractive -and $buttons -gt 0)
 
   $frame = New-Object System.Windows.Controls.Border
@@ -1173,7 +1317,20 @@ function Build-OvContent($card, $body) {
   $frame.BorderThickness = New-OvThickness 1 1 1 1
   $frame.CornerRadius = New-Object System.Windows.CornerRadius -ArgumentList @([double]16)
   $frame.Padding = New-OvThickness 14 14 14 14
-  $frame.Child = $stack
+  # The title and the buttons stay put; only the middle scrolls, with no scroll bar drawn (the wheel still works).
+  $layout = New-Object System.Windows.Controls.DockPanel
+  [System.Windows.Controls.DockPanel]::SetDock($header, [System.Windows.Controls.Dock]::Top)
+  [void]$layout.Children.Add($header)
+  if ($footer.Children.Count -gt 0) {
+    [System.Windows.Controls.DockPanel]::SetDock($footer, [System.Windows.Controls.Dock]::Bottom)
+    [void]$layout.Children.Add($footer)
+  }
+  $scroll = New-Object System.Windows.Controls.ScrollViewer
+  $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Hidden
+  $scroll.HorizontalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Disabled
+  $scroll.Content = $stack
+  [void]$layout.Children.Add($scroll)
+  $frame.Child = $layout
   $card.Frame = $frame
   return $frame
 }

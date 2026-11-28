@@ -63,3 +63,40 @@ describe("windows-overlay-script", () => {
     }
   }, 60_000);
 });
+
+describe("windows-overlay-script button handlers", () => {
+  // The bodies of every script block that is turned into a closure.
+  function closureBodies(script: string): string[] {
+    const bodies: string[] = [];
+    let end = script.indexOf("}).GetNewClosure())");
+    while (end >= 0) {
+      const start = script.lastIndexOf("(({", end);
+      bodies.push(script.slice(start, end));
+      end = script.indexOf("}).GetNewClosure())", end + 1);
+    }
+    return bodies;
+  }
+
+  it("never read script scope or call a script function by name: a closure has its own scope, so every press was refused", () => {
+    const bodies = closureBodies(WINDOWS_OVERLAY_SCRIPT);
+    expect(bodies.length).toBeGreaterThanOrEqual(3);
+    for (const body of bodies) {
+      expect(body).not.toContain("$script:");
+      expect(body).not.toMatch(/(^|[;{\r\n]\s*)[A-Z][a-z]+-Ov[A-Za-z]+/m);
+    }
+  });
+
+  it("still requires a real press and release, through the table the hook writes", () => {
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("$script:PressGuard.DownReal = $real");
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("$press.Down = [bool]$guard.DownReal");
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("if ($downReal -and $upReal)");
+    expect(WINDOWS_OVERLAY_SCRIPT).not.toContain("$script:LastDownReal");
+  });
+
+  it("draws the edge frame and the ring as click-through marks, and gives dismissible cards a close button", () => {
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("function Invoke-OvShowMark");
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("Set-OvWindowFlags $window $false");
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("[char]0x00D7");
+    expect(WINDOWS_OVERLAY_SCRIPT).not.toContain("ScrollBarVisibility]::Auto");
+  });
+});

@@ -142,8 +142,9 @@ function summarize(text: string): string {
  * same JSON-line protocol as the GTK renderer. It starts on the first call (or warmup), restarts once after a
  * failure, and never blocks execution: a failed call returns `ok: false` with a reason.
  *
- * Checked on Windows 11 (scripts/windows-overlay-smoke.mjs, scripts/windows-dock-smoke.mjs). Primitives such as rings
- * and pointers are refused, and buttons act only on a real mouse press. The dock layout reserves a strip with the shell.
+ * Checked on Windows 11 (scripts/windows-overlay-smoke.mjs, scripts/windows-dock-smoke.mjs). It draws the edge frame
+ * and the click ring; other primitives such as pointers
+ * are refused, and buttons act only on a real mouse press. The dock layout reserves a strip with the shell.
  */
 export class WindowsOverlayRenderer implements OverlayRenderer {
   readonly #options: WindowsOverlayRendererOptions;
