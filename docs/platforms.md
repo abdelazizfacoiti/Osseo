@@ -29,6 +29,13 @@ attack toolkit. While it is blocked, none of the desktop tools work. The agent's
 The desktop checks passed on Windows 11 on 16 November 2026, on a different machine. Keep your antivirus on and do
 not add an exclusion for Osseo: a tool that reads the screen and sends input should stay open to inspection.
 
+## Windows card buttons
+
+A card button acts only on a click that Windows marks as coming from a mouse. Clicks sent by software are ignored,
+so an agent cannot approve its own action or press Resume. This also covers some remote desktop tools and virtual
+machine mouse helpers (for example the SPICE guest agent in a QEMU/KVM VM, which resends the pointer from software).
+The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo agent stop` instead.
+
 ## Known limits
 
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:

@@ -27,6 +27,10 @@ disguising the script or asking for an exclusion.
 every press, real or not, was refused. That is why no real click on Stop ever arrived, and why the synthetic-click
 check passed. A handler now gets the hook's table and the event function as captured locals.
 
+**VM input (2026-11-29):** in a KVM VM with the VirtIO guest tools, a person's clicks through virt-manager arrived with
+`LLMHF_INJECTED` (flags 1): the SPICE agent (`vdagent`) resends the pointer with software input. The guard refused
+them, correctly. Stop the `spice-agent` service in a test VM to send the pointer through the virtual tablet.
+
 ## Windows desktop (W2)
 
 `packages/os-windows` fills the same contract as the Linux adapter. TypeScript holds the logic; one

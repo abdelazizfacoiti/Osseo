@@ -100,3 +100,14 @@ describe("windows-overlay-script button handlers", () => {
     expect(WINDOWS_OVERLAY_SCRIPT).not.toContain("ScrollBarVisibility]::Auto");
   });
 });
+
+describe("windows-overlay-script ignored presses", () => {
+  it("tells the person why the press was ignored and how to approve or stop from a terminal", () => {
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("& $refuse $card");
+    expect(WINDOWS_OVERLAY_SCRIPT).toContain("function Show-OvRefusal");
+    for (const command of ["osseo confirmations", "osseo confirm or deny", "osseo agent stop"]) expect(WINDOWS_OVERLAY_SCRIPT).toContain(command);
+    // The note is only shown after the real-press check has failed; it publishes no event.
+    const note = WINDOWS_OVERLAY_SCRIPT.slice(WINDOWS_OVERLAY_SCRIPT.indexOf("function Show-OvRefusal"), WINDOWS_OVERLAY_SCRIPT.indexOf("function Add-OvButton"));
+    expect(note).not.toContain("Publish-OvEvent");
+  });
+});

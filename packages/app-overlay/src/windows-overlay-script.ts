@@ -370,6 +370,7 @@ function Invoke-OvShowOrUpdate([string]$id, [string]$command, $payload) {
       Placement = 'top_right'
       Interactive = $false
       AllowedEvents = (New-Object System.Collections.ArrayList)
+      Note = $null
       Window = $null
       Frame = $null
     }
@@ -1183,6 +1184,15 @@ function Add-OvTimeline($stack, $c) {
   }
 }
 
+# An ignored press must not look like a dead button. The card says why and what to do instead.
+function Show-OvRefusal($card) {
+  $note = $card.Note
+  if ($null -eq $note) { return }
+  $note.Text = 'That click came from software (a remote desktop or VM mouse tool, or a program), so it was ignored. In a terminal: osseo confirmations, then osseo confirm or deny. To stop: osseo agent stop.'
+  $note.Visibility = [System.Windows.Visibility]::Visible
+  Invoke-OvReposition
+}
+
 function Add-OvButton($footer, $c, $card, [bool]$wantInteractive) {
   $label = Get-OvStr $c 'label'
   if ($null -eq $label) { $label = Get-OvStr $c 'text' }
@@ -1204,6 +1214,7 @@ function Add-OvButton($footer, $c, $card, [bool]$wantInteractive) {
   # only through these two locals, which the closure captures.
   $guard = $script:PressGuard
   $publish = (Get-Item -LiteralPath 'function:Publish-OvEvent').ScriptBlock
+  $refuse = (Get-Item -LiteralPath 'function:Show-OvRefusal').ScriptBlock
   $press = @{ Down = $false; Up = $false }
   $button.Add_PreviewMouseLeftButtonDown(({
     param($sender, $eventArgs)
@@ -1225,6 +1236,7 @@ function Add-OvButton($footer, $c, $card, [bool]$wantInteractive) {
     } else {
       # Says why a press did nothing: keyboard, UI Automation or injected input.
       [Console]::Error.WriteLine('press refused for ' + $name + ': down real ' + $downReal + ', up real ' + $upReal)
+      & $refuse $card
     }
   }).GetNewClosure())
   [void]$footer.Children.Add($button)
@@ -1304,6 +1316,10 @@ function Build-OvContent($card, $body) {
   [void]$header.Children.Add($title)
   $footer = New-Object System.Windows.Controls.StackPanel
   $footer.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+  # Filled only when a press is ignored; kept across updates of the same card.
+  $note = New-OvText '' 12 $false $script:Amber
+  $note.Visibility = [System.Windows.Visibility]::Collapsed
+  $card.Note = $note
   $buttons = $closeCount
   foreach ($component in (Get-OvItems $body 'components')) {
     if ($component -isnot [System.Collections.Generic.Dictionary[string,object]]) { continue }
@@ -1321,10 +1337,12 @@ function Build-OvContent($card, $body) {
   $layout = New-Object System.Windows.Controls.DockPanel
   [System.Windows.Controls.DockPanel]::SetDock($header, [System.Windows.Controls.Dock]::Top)
   [void]$layout.Children.Add($header)
+  [System.Windows.Controls.DockPanel]::SetDock($note, [System.Windows.Controls.Dock]::Bottom)
   if ($footer.Children.Count -gt 0) {
     [System.Windows.Controls.DockPanel]::SetDock($footer, [System.Windows.Controls.Dock]::Bottom)
     [void]$layout.Children.Add($footer)
   }
+  [void]$layout.Children.Add($note)
   $scroll = New-Object System.Windows.Controls.ScrollViewer
   $scroll.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Hidden
   $scroll.HorizontalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Disabled
