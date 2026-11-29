@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createWindowsDesktop } from "../desktop.js";
 import { HelperError, probeWindowsDesktop, WindowsHelperProcess } from "../helper.js";
 import { HELPER_SCRIPT } from "../helper-script.js";
+import { NATIVE_METHODS } from "../native-desktop.js";
 
 // A stand-in for powershell.exe: a Node script that speaks the same JSON-line protocol.
 const FAKE = `
@@ -157,7 +158,8 @@ describe("helper script", () => {
     await desktop.readAccessibilityText(uia);
     expect(seen.size).toBeGreaterThan(10);
     for (const method of ["uia.ping", "uia.tree", "uia.find", "uia.textAtPoint", "uia.inspect", "uia.activate", "uia.setText", "uia.focus", "uia.getText"]) expect(seen.has(method), `the adapter never sends ${method}`).toBe(true);
-    for (const method of seen) expect(source, `the script has no case for ${method}`).toContain(`'${method}'`);
+    // Methods answered in the Node process (native-desktop.ts) need no case in the script.
+    for (const method of seen) if (!NATIVE_METHODS.has(method)) expect(source, `the script has no case for ${method}`).toContain(`'${method}'`);
   });
 });
 

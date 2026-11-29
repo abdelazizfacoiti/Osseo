@@ -108,7 +108,7 @@ import {
   shouldUseWaylandPortal
 } from "@osseo/os-linux";
 import { OVERLAY_FRAME_THICKNESS } from "./frame-trim.js";
-import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, openAndRaise, type OcrReply } from "@osseo/os-windows";
+import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, openAndRaise, createWindowsTransport, type OcrReply } from "@osseo/os-windows";
 import { createOverlayRenderer, sweepOrphanedOverlayRenderers, VisualSurfaceCoordinator, WindowsOverlayRenderer, windowsOverlayEnabled, type OverlayRenderer } from "@osseo/app-overlay";
 import type { OsseoMcpContext, LinuxAutomation } from "./context.js";
 import { createDesktopTools } from "./tools/desktop.js";
@@ -728,7 +728,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
 
 /** The shared tools with the desktop parts replaced by the Windows helper. */
 function windowsAutomation(base: LinuxAutomation, helper: WindowsHelperProcess): LinuxAutomation {
-  const desktop = createWindowsDesktop(helper);
+  const desktop = createWindowsDesktop(createWindowsTransport(helper));
   return {
     ...base,
     ...desktop,

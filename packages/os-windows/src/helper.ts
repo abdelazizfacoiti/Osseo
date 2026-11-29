@@ -34,7 +34,7 @@ export interface WindowsHelperOptions {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 export const ANTIVIRUS_BLOCKED_CODE = "helper_blocked_by_antivirus";
-export const ANTIVIRUS_BLOCKED_MESSAGE = "Antivirus blocked the Windows desktop helper (windows-helper.ps1), so Osseo cannot control the desktop. The agent's own browser still works. Keep your protection on; see docs/platforms.md.";
+export const ANTIVIRUS_BLOCKED_MESSAGE = "Antivirus blocked the Windows helper script (windows-helper.ps1), so reading controls, text on screen and pictures does not work. Keep your protection on; see docs/platforms.md.";
 // Compiling the C# class takes a few seconds the first time.
 const DEFAULT_START_TIMEOUT_MS = 40_000;
 

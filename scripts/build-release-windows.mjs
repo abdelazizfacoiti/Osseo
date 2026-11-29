@@ -30,11 +30,15 @@ const work = await mkdtemp(path.join(os.tmpdir(), "osseo-winrel-"));
 try {
   const stage = path.join(work, top);
   // Left out: Linux-only files (the GTK overlay runtime, the apt package list), .bin shims (symlinks), the manifest (rewritten below).
+  // koffi (the Windows desktop calls) ships one native file per platform: only Windows x64 goes into this zip.
+  const koffiDir = path.join(linuxStage, "node_modules", "@koromix");
+  const koffiWindows = "node_modules/@koromix/koffi-win32-x64";
+  const skipKoffi = (relative) => relative.startsWith("node_modules/@koromix/koffi-") && !relative.startsWith(koffiWindows);
   const skip = new Set(["version.json", "requirements-linux.txt", "packages/app-overlay/runtime", "packages/os-linux/runtime", "node_modules/@osseo/app-overlay/runtime", "node_modules/@osseo/os-linux/runtime", "node_modules/.bin"]);
   await cp(linuxStage, stage, {
     recursive: true,
     dereference: true,
-    filter: (source) => !skip.has(path.relative(linuxStage, source).split(path.sep).join("/"))
+    filter: (source) => { const relative = path.relative(linuxStage, source).split(path.sep).join("/"); return !skip.has(relative) && !skipKoffi(relative); }
   });
   // Nothing that runs only on Linux, and no native code.
   const native = [];
@@ -46,6 +50,11 @@ try {
     }
   }
   await walk(stage);
+  // The one native file allowed: koffi's Windows x64 build, pinned in package-lock.json.
+  const allowedNative = (file) => file.startsWith(`${koffiWindows}/`) && file.endsWith("/koffi.node");
+  if (!native.some(allowedNative)) throw new Error("koffi_windows_missing: build the stage on Windows (npm ci there installs @koromix/koffi-win32-x64)");
+  native.splice(0, native.length, ...native.filter((file) => !allowedNative(file)));
+  void koffiDir;
   if (native.length > 0) throw new Error(`windows_release_native_files:${native.slice(0, 5).join(",")}`);
 
   const inventory = await collectReleaseFiles(stage);

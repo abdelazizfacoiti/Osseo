@@ -8,7 +8,8 @@
  * nothing is written to disk. UI Automation runs in a worker runspace per request (uia-script.ts), with the
  * request's deadline. Keep the text free of backticks and dollar-brace: it lives in a template string.
  *
- * Input uses keybd_event and mouse_event, which inject the same events SendInput does (the overlay's guard
+ * Screen capture, window listing and input are answered in the Node process (native-desktop.ts); the input
+ * functions below are kept for scripts that drive this helper alone. Input uses keybd_event and mouse_event, which inject the same events SendInput does (the overlay's guard
  * reads the same injected flag). Elevated windows are refused before any input is sent.
  */
 
@@ -141,73 +142,6 @@ function Test-HelperReachableAt([int]$x, [int]$y) {
 function Get-ScreenGeometry {
   $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
   return [ordered]@{ x = $area.X; y = $area.Y; width = $area.Width; height = $area.Height }
-}
-
-function Get-ScreenshotResult($p) {
-  $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
-  $area = $screen
-  $hwndText = Get-StrParam $p 'hwnd' ''
-  if ($hwndText.Length -gt 0) {
-    $rect = Get-AhFrameRect (Get-HwndParam $p 'hwnd')
-    $window = New-Object System.Drawing.Rectangle -ArgumentList ($rect.Left), ($rect.Top), ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
-    $area = [System.Drawing.Rectangle]::Intersect($screen, $window)
-  }
-  $region = Get-HelperParam $p 'region'
-  if ($null -ne $region) {
-    $wanted = New-Object System.Drawing.Rectangle -ArgumentList ($area.X + (Get-IntParam $region 'x' 0)), ($area.Y + (Get-IntParam $region 'y' 0)), (Get-IntParam $region 'width' $area.Width), (Get-IntParam $region 'height' $area.Height)
-    $area = [System.Drawing.Rectangle]::Intersect($area, $wanted)
-  }
-  if ($area.Width -le 0 -or $area.Height -le 0) { Throw-HelperError 'empty_capture' 'The area to capture is empty or off screen.' }
-  $scale = Get-DoubleParam $p 'scale' 1.0
-  if ($scale -le 0 -or $scale -gt 1) { $scale = 1.0 }
-  $format = Get-StrParam $p 'format' 'png'
-  $quality = Get-IntParam $p 'quality' 80
-
-  $full = New-Object System.Drawing.Bitmap -ArgumentList $area.Width, $area.Height, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-  $resized = $null
-  try {
-    $graphics = [System.Drawing.Graphics]::FromImage($full)
-    try {
-      $size = New-Object System.Drawing.Size -ArgumentList $area.Width, $area.Height
-      $graphics.CopyFromScreen($area.X, $area.Y, 0, 0, $size, [System.Drawing.CopyPixelOperation]::SourceCopy)
-    } finally { $graphics.Dispose() }
-    $output = $full
-    if ($scale -lt 1.0) {
-      $w = [Math]::Max(1, [int][Math]::Round($area.Width * $scale))
-      $h = [Math]::Max(1, [int][Math]::Round($area.Height * $scale))
-      $resized = New-Object System.Drawing.Bitmap -ArgumentList $w, $h, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-      $scaler = [System.Drawing.Graphics]::FromImage($resized)
-      try {
-        $scaler.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-        $scaler.DrawImage($full, 0, 0, $w, $h)
-      } finally { $scaler.Dispose() }
-      $output = $resized
-    }
-    $stream = New-Object System.IO.MemoryStream
-    try {
-      if ($format -eq 'jpeg') {
-        $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-        $encoder = New-Object System.Drawing.Imaging.EncoderParameters -ArgumentList 1
-        $qualityValue = [long][Math]::Max(1, [Math]::Min(100, $quality))
-        $encoder.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter -ArgumentList ([System.Drawing.Imaging.Encoder]::Quality), $qualityValue
-        $output.Save($stream, $codec, $encoder)
-      } else {
-        $output.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-      }
-      return [ordered]@{
-        data = [Convert]::ToBase64String($stream.ToArray())
-        width = $output.Width
-        height = $output.Height
-        originX = $area.X
-        originY = $area.Y
-        captureWidth = $area.Width
-        captureHeight = $area.Height
-      }
-    } finally { $stream.Dispose() }
-  } finally {
-    if ($null -ne $resized) { $resized.Dispose() }
-    $full.Dispose()
-  }
 }
 
 # ---------- input (keybd_event and mouse_event inject flagged events, like SendInput) ----------
@@ -409,7 +343,6 @@ function Invoke-HelperMethod([string]$method, $p) {
     'windows.list' { return Get-WindowListResult (Get-IntParam $p 'limit' 50) }
     'window.active' { return Get-WindowRecord ([AhNative.Native]::GetForegroundWindow()) }
     'window.focus' { return Set-WindowFocus (Get-HwndParam $p 'hwnd') }
-    'screenshot' { return Get-ScreenshotResult $p }
     'image.jpeg' { return ConvertTo-JpegResult $p }
     'screen.geometry' { return Get-ScreenGeometry }
     'input.move' { return Invoke-Move (Get-IntParam $p 'x' 0) (Get-IntParam $p 'y' 0) }

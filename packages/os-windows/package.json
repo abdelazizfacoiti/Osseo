@@ -14,6 +14,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@osseo/core": "file:../core"
+    "@osseo/core": "file:../core",
+    "koffi": "3.3.8"
   }
 }

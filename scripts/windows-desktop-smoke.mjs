@@ -42,7 +42,7 @@ if (!existsSync(DIST)) {
   process.exit(2);
 }
 const args = new Set(process.argv.slice(2));
-const { createWindowsDesktop, WindowsHelperProcess } = await import(pathToFileURL(DIST).href);
+const { createWindowsDesktop, WindowsHelperProcess, createWindowsTransport } = await import(pathToFileURL(DIST).href);
 // The Win32 bindings are built in memory (no DLL is compiled or written): the same module the helper uses.
 const { NATIVE_PS } = await import(pathToFileURL(path.join(path.dirname(DIST), "native-ps.js")).href);
 
@@ -95,7 +95,7 @@ $form.Controls.Add($pw)
 
 const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-desktop-"));
 const helper = new WindowsHelperProcess({ osseoDir: home });
-const desktop = createWindowsDesktop(helper);
+const desktop = createWindowsDesktop(createWindowsTransport(helper));
 let formProcess;
 console.log(`Osseo Windows desktop check, Node ${process.version}, ${os.release()}`);
 

@@ -40,12 +40,12 @@ if (!existsSync(APP_OVERLAY) || !existsSync(OS_WINDOWS)) {
 }
 
 const { WindowsOverlayRenderer } = await import(pathToFileURL(APP_OVERLAY).href);
-const { createWindowsDesktop, WindowsHelperProcess } = await import(pathToFileURL(OS_WINDOWS).href);
+const { createWindowsDesktop, WindowsHelperProcess, createWindowsTransport } = await import(pathToFileURL(OS_WINDOWS).href);
 
 const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-overlay-"));
 const renderer = new WindowsOverlayRenderer({ osseoDir: home, sessionId: "w3-check" });
 const helper = new WindowsHelperProcess({ osseoDir: home });
-const desktop = createWindowsDesktop(helper);
+const desktop = createWindowsDesktop(createWindowsTransport(helper));
 const CARD = "w3-check-card";
 const CARD_TITLE = "Osseo overlay";
 const card = {

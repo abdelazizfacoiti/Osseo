@@ -47,7 +47,7 @@ if (!existsSync(APP_OVERLAY) || !existsSync(OS_WINDOWS)) {
 }
 
 const { WindowsOverlayRenderer } = await import(pathToFileURL(APP_OVERLAY).href);
-const { createWindowsDesktop, WindowsHelperProcess } = await import(pathToFileURL(OS_WINDOWS).href);
+const { createWindowsDesktop, WindowsHelperProcess, createWindowsTransport } = await import(pathToFileURL(OS_WINDOWS).href);
 const { BrowserSession } = await import(pathToFileURL(OS_LINUX).href);
 
 const DOCK = { layout: "dock", dockSide: "right", dockWidthPercent: 18, dockReserveSpace: true };
@@ -58,7 +58,7 @@ const TIMELINE = "osseo-timeline-w3-dock";
 const homes = [mkdtempSync(path.join(os.tmpdir(), "osseo-win-dock-helper-"))];
 const renderers = [];
 const helper = new WindowsHelperProcess({ osseoDir: homes[0] });
-const desktop = createWindowsDesktop(helper);
+const desktop = createWindowsDesktop(createWindowsTransport(helper));
 
 /**
  * Primary display and its work area in device pixels, the same units as the window bounds from the helper. The
