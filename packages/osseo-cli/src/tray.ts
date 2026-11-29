@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -47,6 +47,20 @@ function defaultSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): 
   return child;
 }
 
+/*
+ * Windows PowerShell exits at once when Node starts it detached, and a child that is not detached dies with the CLI.
+ * So a short launcher starts it with Start-Process, which outlives both, and prints its process id. Constant script:
+ * the tray's arguments arrive through the environment.
+ */
+const WINDOWS_LAUNCH = "(Start-Process -FilePath 'powershell.exe' -ArgumentList $env:OSSEO_TRAY_ARGS -WindowStyle Hidden -PassThru).Id";
+
+function windowsSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): TraySpawned {
+  const line = args.map((item) => (/\s/.test(item) ? `"${item}"` : item)).join(" ");
+  const launched = spawnSync(command, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LAUNCH], { env: { ...env, OSSEO_TRAY_ARGS: line }, encoding: "utf8", timeout: 30_000, windowsHide: true });
+  const pid = Number.parseInt(String(launched.stdout ?? "").trim(), 10);
+  return { pid: launched.status === 0 && Number.isInteger(pid) && pid > 0 ? pid : undefined, unref: () => undefined };
+}
+
 async function readPid(agentHome: string): Promise<PidRecord | undefined> {
   try {
     const value = JSON.parse(await readFile(pidPath(agentHome), "utf8")) as Partial<PidRecord>;
@@ -82,7 +96,7 @@ export async function trayCommand(args: string[], agentHome: string, deps: TrayD
     if (existing !== undefined) return fail("tray start", `tray_already_running (pid ${existing.pid}); stop it with: osseo tray stop`);
     const node = deps.node ?? process.execPath;
     const entry = deps.entry ?? process.argv[1] ?? "";
-    const spawnProcess = deps.spawnProcess ?? defaultSpawn;
+    const spawnProcess = deps.spawnProcess ?? ((deps.platform ?? process.platform) === "win32" ? windowsSpawn : defaultSpawn);
     const env = deps.env ?? process.env;
     let tray: TraySpawned;
     if ((deps.platform ?? process.platform) === "win32") {

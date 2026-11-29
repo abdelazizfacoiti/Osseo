@@ -377,7 +377,7 @@ try {
     execFileSync(process.execPath, [CLI, "agent", "stop"], { env, stdio: "pipe" });
     check("the tray follows the agent to stopped", (await waitState("stopped")) === "stopped", `state=${trayState()}`);
     execFileSync(process.execPath, [CLI, "agent", "resume", "--stop"], { env, stdio: "pipe" });
-    if (trayState() === "") {
+    if (trayState() !== "running" && trayState() !== "stopped") {
       // Say why: the same script in the foreground, with its output kept.
       const direct = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", path.join(home, "run", "windows-tray.ps1")], { env: { ...env, OSSEO_TRAY_HOME: home, OSSEO_TRAY_NODE: process.execPath, OSSEO_TRAY_ENTRY: CLI }, stdio: ["ignore", "pipe", "pipe"] });
       let output = "";
