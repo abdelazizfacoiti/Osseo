@@ -685,6 +685,9 @@ function New-OvMarkWindow([double]$left, [double]$top, [double]$width, [double]$
   if ($null -ne $content) { $window.Content = $content }
   $window.Show()
   Set-OvWindowFlags $window $false
+  # Marks sit over the work area, so Windows leaves them out of screenshots (WDA_EXCLUDEFROMCAPTURE). Otherwise a ring
+  # drawn around a click reads as the click having changed the window. Older Windows refuses this and keeps them in.
+  [void][AhNative.Native]::SetWindowDisplayAffinity((Get-OvWindowHandle $window), [uint32]0x11)
   $window.Left = $left
   $window.Top = $top
   return $window

@@ -111,3 +111,11 @@ describe("windows-overlay-script ignored presses", () => {
     expect(note).not.toContain("Publish-OvEvent");
   });
 });
+
+describe("windows-overlay-script marks and screenshots", () => {
+  it("leaves marks out of screenshots, and only marks: cards stay visible to screen recordings", () => {
+    expect(WINDOWS_OVERLAY_SCRIPT.match(/SetWindowDisplayAffinity\(/g)).toHaveLength(1);
+    const mark = WINDOWS_OVERLAY_SCRIPT.slice(WINDOWS_OVERLAY_SCRIPT.indexOf("function New-OvMarkWindow"), WINDOWS_OVERLAY_SCRIPT.indexOf("function Remove-OvMark"));
+    expect(mark).toContain("SetWindowDisplayAffinity((Get-OvWindowHandle $window), [uint32]0x11)");
+  });
+});

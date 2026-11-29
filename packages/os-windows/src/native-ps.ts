@@ -74,6 +74,7 @@ function Initialize-AhNative {
   Add-AhPinvoke 'SetWindowsHookExW' 'user32.dll' 'SetWindowsHookExW' ([IntPtr]) ([type[]]@([int], $hookType, [IntPtr], [uint32]))
   Add-AhPinvoke 'UnhookWindowsHookEx' 'user32.dll' 'UnhookWindowsHookEx' ([bool]) ([type[]]@([IntPtr]))
   Add-AhPinvoke 'CallNextHookEx' 'user32.dll' 'CallNextHookEx' ([IntPtr]) ([type[]]@([IntPtr], [int], [IntPtr], [IntPtr]))
+  Add-AhPinvoke 'SetWindowDisplayAffinity' 'user32.dll' 'SetWindowDisplayAffinity' ([bool]) ([type[]]@([IntPtr], [uint32]))
   Add-AhPinvoke 'GetWindowLongW' 'user32.dll' 'GetWindowLongW' ([int]) ([type[]]@([IntPtr], [int]))
   Add-AhPinvoke 'SetWindowLongW' 'user32.dll' 'SetWindowLongW' ([int]) ([type[]]@([IntPtr], [int], [int]))
   Add-AhPinvoke 'RegisterWindowMessageW' 'user32.dll' 'RegisterWindowMessageW' ([uint32]) ([type[]]@([string]))

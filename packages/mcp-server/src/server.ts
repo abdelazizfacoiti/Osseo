@@ -533,8 +533,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
         await actionOverlay.refresh();
       }
     },
+    // The Windows overlay's marks are left out of screenshots by Windows, so a ring never makes a capture unclean there.
     workWindowCaptureClean: workCleanBase
-      && !((config.overlay?.targetRing ?? !dockLayout) && backgroundDisplay === undefined),
+      && !((config.overlay?.targetRing ?? !dockLayout) && backgroundDisplay === undefined && !windowsOverlay),
     // A configured ring is transient: a window capture needs the cards cleared only while one may be on screen.
     captureCleanNow: () => workCleanBase && !actionOverlay.ringActive(),
     captureFrameInset: config.overlay?.frame === "always" && windowsHelper === undefined ? OVERLAY_FRAME_THICKNESS : 0,
