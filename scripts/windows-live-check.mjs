@@ -42,6 +42,8 @@ $form.Location = New-Object System.Drawing.Point(120, 120)
 $form.Size = New-Object System.Drawing.Size(520, 320)
 $box = New-Object System.Windows.Forms.TextBox
 $box.Location = New-Object System.Drawing.Point(20, 20); $box.Size = New-Object System.Drawing.Size(460, 24); $box.AccessibleName = 'Name'
+# A Windows Forms text box has no Ctrl+A of its own; Notepad, Chrome and Office do.
+$box.Add_KeyDown({ param($s, $e) if ($e.Control -and $e.KeyCode -eq [System.Windows.Forms.Keys]::A) { $s.SelectAll(); $e.SuppressKeyPress = $true } })
 $status = New-Object System.Windows.Forms.Label
 $status.Location = New-Object System.Drawing.Point(20, 130); $status.Size = New-Object System.Drawing.Size(460, 40); $status.Text = 'Waiting'
 $save = New-Object System.Windows.Forms.Button
@@ -149,7 +151,8 @@ try {
   check("wait finds text in the window", waited.ok === true, why(waited));
 
   const scrolled = await call("scroll", { direction: "down", n: numberOf(list(), "button", "Save") });
-  check("scroll runs over a numbered element", scrolled.ok === true, why(scrolled));
+  const scrolledUp = await call("scroll", { direction: "up", n: numberOf(list(), "button", "Save") });
+  check("scroll runs over a numbered element, down and up", scrolled.ok === true && scrolledUp.ok === true, `${why(scrolled)} ${why(scrolledUp)}`);
 
   const planned = await call("steps", { steps: [{ tool: "see", input: { picture: "none" } }, { tool: "key", input: { keys: "Tab" } }] });
   check("steps runs a plan", planned.ok === true, why(planned));

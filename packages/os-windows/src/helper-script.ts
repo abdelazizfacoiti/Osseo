@@ -250,8 +250,9 @@ function Invoke-Scroll($p) {
   }
   $vertical = Get-IntParam $p 'vertical' 0
   $horizontal = Get-IntParam $p 'horizontal' 0
-  if ($vertical -ne 0) { [AhNative.Native]::mouse_event([uint32]0x0800, 0, 0, [uint32](($vertical * 120) -band 0xFFFFFFFF), [IntPtr]::Zero) }
-  if ($horizontal -ne 0) { [AhNative.Native]::mouse_event([uint32]0x1000, 0, 0, [uint32](($horizontal * 120) -band 0xFFFFFFFF), [IntPtr]::Zero) }
+  # 4294967295, not 0xFFFFFFFF: Windows PowerShell reads that as -1, so scrolling down or left failed to convert.
+  if ($vertical -ne 0) { [AhNative.Native]::mouse_event([uint32]0x0800, 0, 0, [uint32](($vertical * 120) -band 4294967295), [IntPtr]::Zero) }
+  if ($horizontal -ne 0) { [AhNative.Native]::mouse_event([uint32]0x1000, 0, 0, [uint32](($horizontal * 120) -band 4294967295), [IntPtr]::Zero) }
   return [ordered]@{ vertical = $vertical; horizontal = $horizontal }
 }
 

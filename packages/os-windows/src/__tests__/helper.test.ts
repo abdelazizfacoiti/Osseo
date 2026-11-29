@@ -193,3 +193,10 @@ describe("when antivirus blocks the helper", () => {
     expect(await probeWindowsDesktop(await fakeProgram(FAKE))).toEqual({ ok: true });
   });
 });
+
+describe("helper script number handling", () => {
+  it("never masks with 0xFFFFFFFF, which Windows PowerShell reads as -1", () => {
+    expect(HELPER_SCRIPT).not.toMatch(/-band\s+0xFFFFFFFF/i);
+    expect(HELPER_SCRIPT).toContain("($vertical * 120) -band 4294967295");
+  });
+});
