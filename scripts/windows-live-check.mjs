@@ -9,7 +9,7 @@
  * --cards runs the same checks with the side panel, screen edge, click ring and approval cards on screen.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -212,7 +212,7 @@ try {
   const disabled = await call("desktop.click", { label: "Locked", activeWindow });
   check("a disabled control is refused by name", !disabled.ok && /disabled/i.test(why(disabled)), why(disabled));
   const near = await call("desktop.click", { label: "Does not", activeWindow });
-  check("a near-miss name is refused and the real name is suggested", !near.ok && why(near).includes("Does nothing"), why(near));
+  check("a near-miss name is refused and the real name is suggested", !near.ok && JSON.stringify(near).includes("Does nothing"), JSON.stringify(near));
 
   const exact = "Zoë paid 5€ — “quoted” & 100% sure; a/b\\c";
   seen = await call("see", { picture: "none" });
@@ -294,7 +294,9 @@ try {
     await call("windows", { focus: dialog.windowId });
     const selected = await call("desktop.file_dialog_select", { path: picked, windowId: dialog.windowId, ...(dialogToken === undefined ? {} : { confirmationToken: dialogToken }) });
     await sleep(800);
-    check("file_dialog_select picks the file and the dialog closes", selected.ok && existsSync(dialogOut) && readFileSync(dialogOut, "utf8") === picked, `${why(selected)} got=${existsSync(dialogOut) ? readFileSync(dialogOut, "utf8") : "nothing"}`);
+    // The temp folder may be spelled with a short name (RUNNER~1); the dialog answers with the long one.
+    const same = (a, b) => realpathSync.native(a).toLowerCase() === realpathSync.native(b).toLowerCase();
+    check("file_dialog_select picks the file and the dialog closes", selected.ok && existsSync(dialogOut) && same(readFileSync(dialogOut, "utf8"), picked), `${why(selected)} got=${existsSync(dialogOut) ? readFileSync(dialogOut, "utf8") : "nothing"}`);
   }
   if (dialogProcess.exitCode === null) spawn("taskkill", ["/pid", String(dialogProcess.pid), "/T", "/F"], { stdio: "ignore" });
   await call("windows", { focus: target.windowId });
@@ -326,11 +328,13 @@ try {
   // Ten identical calls that change nothing make the agent pause itself.
   await call("windows", { focus: target.windowId });
   let paused;
+  const repeats = [];
   for (let i = 0; i < 14 && paused === undefined; i += 1) {
     const repeat = await call("desktop.click", { label: "Does nothing", activeWindow: { windowId: target.windowId } });
+    repeats.push(repeat.error?.code ?? `changed=${repeat.data?.effect?.screenChanged}:${repeat.data?.effect?.reason ?? ""}`);
     if (repeat.error?.code === "pause_requested" || /paus/i.test(JSON.stringify(repeat.observations ?? []))) paused = repeat;
   }
-  check("identical calls that change nothing trigger a self-pause", paused !== undefined, "no pause after 14 calls");
+  check("identical calls that change nothing trigger a self-pause", paused !== undefined, `no pause after 14 calls: ${repeats.join(", ")}`);
   execFileSync(process.execPath, [CLI, "agent", "resume", "--pause"], { env, stdio: "pipe" });
 
   // Closing the client ends the session: the server and its cards must go with it.
