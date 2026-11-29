@@ -77,8 +77,10 @@ async function prepare(input: Base, context: OsseoMcpContext, mode: "ocr" | "lay
   } catch {
     return failResult("image_path_invalid");
   }
-  const screenshots = path.join(context.config.osseoDir, "screenshots");
-  const outputs = path.join(context.config.osseoDir, "outputs");
+  // Resolved like the picture's own path: a linked folder, or a Windows short name such as RUNNER~1, would
+  // otherwise make Osseo's own screenshot look like it is somewhere else.
+  const screenshots = await realpath(path.join(context.config.osseoDir, "screenshots")).catch(() => path.join(context.config.osseoDir, "screenshots"));
+  const outputs = await realpath(path.join(context.config.osseoDir, "outputs")).catch(() => path.join(context.config.osseoDir, "outputs"));
   const source = inside(resolved, screenshots) ? "osseo_screenshot" : inside(resolved, outputs) ? "osseo_output" : undefined;
   if (source === undefined) return failResult("image_path_not_approved");
   return { imagePath: resolved, source, basename: path.basename(resolved), sensitivity };

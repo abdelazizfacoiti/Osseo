@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseTesseractTsv } from "../../../os-linux/src/vision.js";
-import { toTesseractTsv } from "../ocr.js";
+import { parseTesseractTsv } from "@osseo/os-linux";
+import { toTesseractTsv } from "@osseo/os-windows";
 
 describe("toTesseractTsv", () => {
   const word = (text: string, line: number, x: number) => ({ text, line, x, y: line * 20, width: 40, height: 16 });
@@ -14,9 +14,10 @@ describe("toTesseractTsv", () => {
   });
 
   it("goes through the same redaction as Linux, and an empty picture has no words", () => {
-    const parsed = parseTesseractTsv(toTesseractTsv({ width: 10, height: 10, words: [word("ghp_abcdefghijklmnopqrstuvwxyz0123456789", 1, 0)] }));
+    const parsed = parseTesseractTsv(toTesseractTsv({ width: 10, height: 10, words: [word("ada@example.com", 1, 0)] }));
     expect(parsed.items[0]!.redacted).toBe(true);
-    expect(parsed.items[0]!.text).not.toContain("abcdefghijklmnop");
+    expect(parsed.items[0]!.text).toBe("[redacted-email]");
+    expect(parsed.redactionCounts).toEqual({ email: 1 });
     expect(parseTesseractTsv(toTesseractTsv({ width: 10, height: 10, words: null })).items).toEqual([]);
   });
 });
