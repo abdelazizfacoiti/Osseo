@@ -1,0 +1,207 @@
+#!/usr/bin/env node
+/*
+ * The Windows counterpart of the Linux live check: the built MCP server over stdio, driving a real window the way an
+ * agent does. It opens its own test window (and one Notepad), moves the mouse and types, so run it on a test machine
+ * or in CI.
+ *
+ *   npm run build && node scripts\windows-live-check.mjs
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+if (process.platform !== "win32") {
+  console.log(`SKIP  this check drives Windows; nothing to do on ${process.platform}`);
+  process.exit(0);
+}
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SERVER = path.join(REPO, "packages", "mcp-server", "dist", "index.js");
+const CLI = path.join(REPO, "packages", "osseo-cli", "dist", "index.js");
+const TITLE = "Osseo Live Window";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let passed = 0;
+let failed = 0;
+const check = (name, ok, detail = "") => {
+  if (ok) passed += 1; else failed += 1;
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === "" ? "" : `  (${String(detail).slice(0, 700)})`}`);
+};
+
+const FORM = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$log = $env:OSSEO_LIVE_LOG
+function Note($text) { [System.IO.File]::AppendAllText($log, $text + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false))) }
+$form = New-Object System.Windows.Forms.Form
+$form.Text = '${TITLE}'
+$form.StartPosition = 'Manual'
+$form.Location = New-Object System.Drawing.Point(120, 120)
+$form.Size = New-Object System.Drawing.Size(520, 320)
+$box = New-Object System.Windows.Forms.TextBox
+$box.Location = New-Object System.Drawing.Point(20, 20); $box.Size = New-Object System.Drawing.Size(460, 24); $box.AccessibleName = 'Name'
+$status = New-Object System.Windows.Forms.Label
+$status.Location = New-Object System.Drawing.Point(20, 130); $status.Size = New-Object System.Drawing.Size(460, 40); $status.Text = 'Waiting'
+$save = New-Object System.Windows.Forms.Button
+$save.Text = 'Save'; $save.Location = New-Object System.Drawing.Point(20, 70); $save.Size = New-Object System.Drawing.Size(140, 40)
+$save.Add_Click({ $status.Text = 'Saved: ' + $box.Text; $status.BackColor = [System.Drawing.Color]::LightGreen; Note ('save ' + $box.Text) })
+$count = New-Object System.Windows.Forms.Button
+$count.Text = 'Count'; $count.Location = New-Object System.Drawing.Point(180, 70); $count.Size = New-Object System.Drawing.Size(140, 40)
+$script:clicks = 0
+$count.Add_Click({ $script:clicks += 1; $status.Text = 'Count ' + $script:clicks; Note ('count ' + $script:clicks) })
+$delete = New-Object System.Windows.Forms.Button
+$delete.Text = 'Delete account'; $delete.Location = New-Object System.Drawing.Point(340, 70); $delete.Size = New-Object System.Drawing.Size(140, 40)
+$delete.Add_Click({ $status.Text = 'Deleted'; Note 'deleted' })
+$password = New-Object System.Windows.Forms.TextBox
+$password.Location = New-Object System.Drawing.Point(20, 200); $password.Size = New-Object System.Drawing.Size(460, 24); $password.UseSystemPasswordChar = $true; $password.AccessibleName = 'Password'; $password.Text = 'hunter2-secret'
+$form.Controls.AddRange(@($box, $status, $save, $count, $delete, $password))
+$form.Add_Shown({ $form.Activate() })
+[void]$form.ShowDialog()
+`;
+
+const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-live-"));
+const logFile = path.join(home, "window.log");
+writeFileSync(logFile, "");
+const windowLog = () => readFileSync(logFile, "utf8");
+const formFile = path.join(home, "form.ps1");
+writeFileSync(formFile, FORM);
+const config = path.join(home, "config.json");
+writeFileSync(config, JSON.stringify({ schemaVersion: 1, overlay: { mode: "off" }, approvals: { chat: false } }));
+const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
+delete env.OSSEO_TOOLS_PROFILE;
+
+let form;
+let client;
+try {
+  client = new Client({ name: "windows-live-check", version: "1" }, { capabilities: {} });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env }));
+  const call = async (name, args = {}) => {
+    const reply = await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+    const body = JSON.parse(reply.content.find((item) => item.type === "text").text);
+    body.image = reply.content.some((item) => item.type === "image");
+    return body;
+  };
+  const why = (r) => r.error ? `${r.error.code}: ${r.error.message}` : JSON.stringify({ data: r.data, observations: r.observations });
+  const numberOf = (list, role, name) => {
+    const line = String(list).split("\n").find((item) => item.includes(role) && item.includes(`"${name}"`));
+    return line === undefined ? undefined : Number(/^\[(\d+)\]/.exec(line)[1]);
+  };
+
+  form = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", formFile], { env: { ...process.env, OSSEO_LIVE_LOG: logFile }, stdio: "ignore" });
+  let target;
+  for (let i = 0; i < 60 && target === undefined; i += 1) {
+    await sleep(500);
+    const listed = await call("windows");
+    target = listed.data?.windows?.find((window) => window.title === TITLE);
+    if (!listed.ok && i === 0) console.log(`NOTE  windows: ${why(listed)}`);
+  }
+  check("windows lists the test window", target !== undefined);
+  if (target === undefined) throw new Error("no test window");
+
+  const focus = await call("windows", { focus: target.windowId });
+  check("windows focuses it", focus.ok === true, why(focus));
+
+  let seen = await call("see", { picture: "none" });
+  check("see reads the window through its accessibility tree", seen.ok && seen.data.source === "accessibility", why(seen));
+  const list = () => String(seen.data?.list ?? "");
+  check("see numbers the field and the buttons", numberOf(list(), "entry", "Name") !== undefined && numberOf(list(), "button", "Save") !== undefined, list());
+  check("see never shows the password", !list().includes("hunter2") && /blocked/.test(list()), list());
+
+  const pictured = await call("see", { picture: "plain" });
+  check("see returns a picture without ffmpeg", pictured.ok && pictured.image && pictured.data.pictureMap !== undefined, why(pictured));
+  seen = pictured;
+
+  const typed = await call("type", { n: numberOf(list(), "entry", "Name"), text: "Ada Lovelace" });
+  check("type fills the numbered field", typed.ok === true, why(typed));
+  seen = await call("see", { picture: "none" });
+  check("see reads the typed value back", list().includes('= "Ada Lovelace"'), list());
+
+  const saved = await call("click", { n: numberOf(list(), "button", "Save") });
+  await sleep(500);
+  check("click by number presses Save", saved.ok === true && windowLog().includes("save Ada Lovelace"), `${why(saved)} log=${windowLog()}`);
+  check("the click reports that the screen changed", saved.data?.effect?.screenChanged === true, JSON.stringify(saved.data?.effect));
+
+  const again = await call("see", { picture: "plain" });
+  const countN = numberOf(again.data?.list, "button", "Count");
+  const map = again.data?.pictureMap;
+  const tree = await call("ui.find", { query: "Count", role: "push button" });
+  const bounds = tree.data?.candidates?.find((item) => item.name === "Count")?.bounds;
+  if (map !== undefined && bounds !== undefined) {
+    const x = Math.round((bounds.x + bounds.width / 2 - map.origin.x) * map.scale);
+    const y = Math.round((bounds.y + bounds.height / 2 - map.origin.y) * map.scale);
+    const clicked = await call("click", { x, y });
+    await sleep(500);
+    check("click by picture position lands on its target", clicked.ok === true && windowLog().includes("count 1"), `${why(clicked)} at ${x},${y}`);
+  } else {
+    check("click by picture position lands on its target", false, `no picture map or bounds (count is ${countN}): ${why(tree)}`);
+  }
+
+  seen = await call("see", { picture: "none" });
+  await call("click", { n: numberOf(list(), "entry", "Name") });
+  const keyed = await call("key", { keys: ["ctrl", "a"] });
+  const replaced = await call("type", { text: "Grace" });
+  seen = await call("see", { picture: "none" });
+  check("key and typing without a number replace the focused text", keyed.ok && replaced.ok && list().includes('= "Grace"'), `${why(keyed)} ${why(replaced)} ${list()}`);
+
+  const waited = await call("wait", { text: "Count 1", timeoutMs: 5000 });
+  check("wait finds text in the window", waited.ok === true, why(waited));
+
+  const scrolled = await call("scroll", { direction: "down", n: numberOf(list(), "button", "Save") });
+  check("scroll runs over a numbered element", scrolled.ok === true, why(scrolled));
+
+  const planned = await call("steps", { steps: [{ tool: "see", input: { picture: "none" } }, { tool: "key", input: { keys: "Tab" } }] });
+  check("steps runs a plan", planned.ok === true, why(planned));
+
+  seen = await call("see", { picture: "none" });
+  const asked = await call("click", { n: numberOf(list(), "button", "Delete account") });
+  await sleep(500);
+  check("a delete button asks first and nothing is pressed", asked.error?.code === "confirmation_required" && !windowLog().includes("deleted"), why(asked));
+  const token = asked.confirmation?.tokenId;
+  if (token !== undefined) {
+    execFileSync(process.execPath, [CLI, "confirm", token], { env, stdio: "pipe" });
+    seen = await call("see", { picture: "none" });
+    await call("windows", { focus: target.windowId });
+    seen = await call("see", { picture: "none" });
+    const done = await call("click", { n: numberOf(list(), "button", "Delete account"), confirmationToken: token });
+    await sleep(500);
+    check("after osseo confirm the same click runs once", done.ok === true && windowLog().includes("deleted"), why(done));
+  } else {
+    check("after osseo confirm the same click runs once", false, "no token");
+  }
+
+  const before = (await call("windows")).data?.windows?.map((window) => window.windowId) ?? [];
+  const opened = await call("open", { app: "notepad" });
+  let notepad;
+  for (let i = 0; i < 30 && notepad === undefined; i += 1) {
+    await sleep(500);
+    notepad = (await call("windows")).data?.windows?.find((window) => !before.includes(window.windowId) && /notepad/i.test(`${window.appName} ${window.title}`));
+  }
+  check("open starts an app and its window appears", opened.ok === true && notepad !== undefined, why(opened));
+  await sleep(1500);
+  const front = await call("see", { picture: "none" });
+  check("the opened app is in front", notepad !== undefined && front.data?.window?.id === notepad.windowId, `front=${JSON.stringify(front.data?.window)} notepad=${JSON.stringify(notepad)}`);
+  if (notepad !== undefined) {
+    const note = await call("type", { text: "typed by Osseo" });
+    check("typing goes into the opened app", note.ok === true, why(note));
+  }
+
+  execFileSync(process.execPath, [CLI, "agent", "stop"], { env, stdio: "pipe" });
+  const refused = await call("key", { keys: "Escape" });
+  check("agent stop refuses the next action", refused.error?.code === "emergency_stop_requested", why(refused));
+  execFileSync(process.execPath, [CLI, "agent", "resume", "--stop"], { env, stdio: "pipe" });
+
+  const status = await call("status");
+  check("status reports a usable desktop", status.ok === true && status.data?.desktop === undefined, why(status));
+} catch (error) {
+  check("harness", false, error instanceof Error ? error.stack : String(error));
+} finally {
+  await client?.close().catch(() => undefined);
+  if (form !== undefined && form.exitCode === null) spawn("taskkill", ["/pid", String(form.pid), "/T", "/F"], { stdio: "ignore" });
+  spawn("taskkill", ["/im", "notepad.exe", "/F"], { stdio: "ignore" });
+  await sleep(1000);
+  try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* The temp folder is left behind. */ }
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exitCode = failed === 0 ? 0 : 1;

@@ -77,6 +77,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node scripts/windows-desktop-smoke.mjs
+      - run: node scripts/windows-live-check.mjs
+        if: always()
       - run: node scripts/windows-browser-check.mjs
         if: always()
       - run: node scripts/windows-see-check.mjs
