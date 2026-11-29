@@ -208,7 +208,7 @@ export class VisualSurfaceCoordinator extends BaseOverlayManager {
   surfaceSnapshot(): VisualSurfaceProtocolEnvelope[] { if (this.#suppressed) return []; return [...this.#surfaces.values()].filter((item) => item.state !== "hidden" && Date.parse(item.expiresAt) > Date.now()).sort((a, b) => visualSurfacePriorityValue(b.priority) - visualSurfacePriorityValue(a.priority) || a.createdAt.localeCompare(b.createdAt) || a.surfaceId.localeCompare(b.surfaceId)); }
   surfaceState(): { surfaces: VisualSurfaceProtocolEnvelope[]; suppressed: boolean } { return { surfaces: this.surfaceSnapshot(), suppressed: this.#suppressed }; }
   /** Waits until every show that started before suppression has recorded its overlay (or the wait times out). */
-  async #waitForInFlightShows(timeoutMs = 3_000): Promise<void> {
+  async #waitForInFlightShows(timeoutMs = 12_000): Promise<void> {
     const end = Date.now() + timeoutMs;
     while (this.#inFlightShows > 0 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -223,8 +223,14 @@ export class VisualSurfaceCoordinator extends BaseOverlayManager {
       await this.#waitForInFlightShows();
       const snapshot = super.suppressionSnapshot();
       try {
-        await super.clear();
-        if ((await super.state()).overlays.length > 0) throw new Error("screenshot_surface_unknown");
+        // A show still running when the wait ended can record its card after the clear (a Windows card takes seconds
+        // to draw). Clear again before giving up.
+        for (let attempt = 0; ; attempt += 1) {
+          await super.clear();
+          if ((await super.state()).overlays.length === 0) break;
+          if (attempt >= 2) throw new Error("screenshot_surface_unknown");
+          await this.#waitForInFlightShows();
+        }
         return await capture();
       } finally {
         this.#suppressed = false;

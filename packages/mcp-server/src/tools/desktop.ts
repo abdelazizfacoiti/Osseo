@@ -1482,7 +1482,7 @@ export function createDesktopTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] 
       if (focus.supported !== true || focus.focused !== true) {
         return toolFailure({ tool, riskLevel: "medium", strategy: "gui_control", error: { code: "dialog_focus_failed", message: "The dialog could not be focused, so no path was typed." }, observations: ["No path was typed."] });
       }
-      const location = await context.linux.hotkey({ keys: ["ctrl", "l"], activeWindow });
+      const location = await context.linux.hotkey({ keys: context.linux.fileDialogLocationKeys ?? ["ctrl", "l"], activeWindow });
       if (location.supported !== true || location.sent !== true) return failedDesktopAction(tool, "hotkey_failed", location);
       const typed = await context.linux.typeText({ text: input.path, activeWindow }, { settle: pasteSettle(context) });
       if (typed.supported !== true || typed.typed !== true) return failedDesktopAction(tool, "type_failed", typed);

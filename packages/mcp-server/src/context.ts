@@ -88,6 +88,8 @@ export interface LinuxAutomation {
   /** Milliseconds since the last keyboard/pointer input, or undefined when unknown. */
   userIdleMs?(): Promise<number | undefined>;
   /** Dedicated-Chrome automation over the DevTools Protocol; absent when no browser is installed. */
+  /** The keys that put the cursor where an open file dialog takes a path. Default ctrl+L (GTK). */
+  fileDialogLocationKeys?: string[];
   /** Makes the small JPEG sent back to the agent. Set where ffmpeg is not available (Windows); otherwise ffmpeg is used. */
   downscaleToJpeg?(inputPath: string, outputPath: string, maxWidth: number): Promise<boolean>;
   browser?: BrowserAutomation;

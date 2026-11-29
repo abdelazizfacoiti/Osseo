@@ -712,6 +712,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await actionOverlay.close();
       await actionTimeline?.close();
       await overlay.close();
+      windowsHelper?.close();
       if (process.env.NODE_ENV !== "test") sweepOrphanedOverlayRenderers();
     })();
     return await resourceClosePromise;

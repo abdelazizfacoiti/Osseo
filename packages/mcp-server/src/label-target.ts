@@ -211,6 +211,10 @@ export async function resolveLabelTarget(
   }
 
   const ocr = await findScreenTextMatches(context, { query: query.label, match: "contains", limit: 40 });
+  // No OCR here (Windows): when the controls could be read, the answer is that the label is not among them.
+  if (!ocr.ok && accessibility.available) {
+    return { ok: false, code: "label_not_found", message: `No control named ${describe(query)} was found in the active window (text on screen could not be read as well).`, candidates: listed(suggestions) };
+  }
   if (!ocr.ok) {
     return {
       ok: false,

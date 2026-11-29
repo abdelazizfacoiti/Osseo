@@ -324,6 +324,9 @@ export function createWindowsDesktop(helper: HelperTransport, options: WindowsDe
   }
 
   return {
+    // A Windows open dialog takes a path in its "File name" box, Alt+N. Ctrl+L would go to the folder address bar.
+    fileDialogLocationKeys: ["alt", "n"],
+
     async getDesktopCapabilities(): Promise<DesktopCapabilitiesResult> {
       const reachable = await helper.request("ping").then(() => undefined, (error: unknown) => failure(error));
       const uiaCapability = async (down: string | undefined): Promise<DesktopCapabilitySupport> => {

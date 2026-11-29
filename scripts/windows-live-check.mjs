@@ -203,6 +203,8 @@ try {
   // The older tools keep working beside the numbered ones; these mirror the Linux live check.
   await call("windows", { focus: target.windowId });
   const activeWindow = { windowId: target.windowId };
+  // The first press moves the keyboard focus to the button, which is a visible change. The second changes nothing.
+  await call("desktop.click", { label: "Does nothing", activeWindow });
   const quiet = await call("desktop.click", { label: "Does nothing", activeWindow });
   check("a click by label on a control that does nothing reports no change", quiet.ok && quiet.data?.effect?.screenChanged === false, why(quiet));
   const loud = await call("desktop.click", { label: "Count", activeWindow });
@@ -219,7 +221,7 @@ try {
   await sleep(500);
   check("typed text arrives exactly (punctuation, accents, euro sign)", windowLog().includes("save " + exact), windowLog().split("\n").slice(-3).join(" | "));
 
-  const read = await call("screen.read", { windowId: target.windowId });
+  const read = await call("screen.read", {});
   check("screen.read names the controls", read.ok && JSON.stringify(read.data).includes("Does nothing") && !JSON.stringify(read.data).includes("hunter2"), why(read));
 
   const shot = await call("desktop.screenshot", { inline: true, includeActiveWindowOnly: true });
@@ -335,8 +337,8 @@ try {
   await client.close();
   client = undefined;
   await sleep(6000);
-  const left = execFileSync("powershell.exe", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(home)}*' -and $_.CommandLine -match 'windows-overlay|windows-helper|mcp-server' }).Count`], { encoding: "utf8" }).trim();
-  check("ending the session ends the server, the helper and the cards", left === "0", `${left} processes left`);
+  const left = execFileSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${path.basename(home)}*' -and $_.CommandLine -match 'windows-overlay.ps1|windows-helper.ps1|mcp-server' } | ForEach-Object { '{0} {1}' -f $_.Name, $_.CommandLine }`], { encoding: "utf8" }).trim();
+  check("ending the session ends the server, the helper and the cards", left === "", left);
 } catch (error) {
   check("harness", false, error instanceof Error ? error.stack : String(error));
 } finally {
