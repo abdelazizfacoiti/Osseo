@@ -41,7 +41,7 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = '${TITLE}'
 $form.StartPosition = 'Manual'
 $form.Location = New-Object System.Drawing.Point(120, 120)
-$form.Size = New-Object System.Drawing.Size(520, 320)
+$form.Size = New-Object System.Drawing.Size(520, 340)
 $box = New-Object System.Windows.Forms.TextBox
 $box.Location = New-Object System.Drawing.Point(20, 20); $box.Size = New-Object System.Drawing.Size(460, 24); $box.AccessibleName = 'Name'
 # A Windows Forms text box has no Ctrl+A of its own; Notepad, Chrome and Office do.
@@ -60,7 +60,11 @@ $delete.Text = 'Delete account'; $delete.Location = New-Object System.Drawing.Po
 $delete.Add_Click({ $status.Text = 'Deleted'; Note 'deleted' })
 $password = New-Object System.Windows.Forms.TextBox
 $password.Location = New-Object System.Drawing.Point(20, 200); $password.Size = New-Object System.Drawing.Size(460, 24); $password.UseSystemPasswordChar = $true; $password.AccessibleName = 'Password'; $password.Text = 'hunter2-secret'
-$form.Controls.AddRange(@($box, $status, $save, $count, $delete, $password))
+$nothing = New-Object System.Windows.Forms.Button
+$nothing.Text = 'Does nothing'; $nothing.Location = New-Object System.Drawing.Point(20, 240); $nothing.Size = New-Object System.Drawing.Size(140, 36)
+$locked = New-Object System.Windows.Forms.Button
+$locked.Text = 'Locked'; $locked.Location = New-Object System.Drawing.Point(180, 240); $locked.Size = New-Object System.Drawing.Size(140, 36); $locked.Enabled = $false
+$form.Controls.AddRange(@($box, $status, $save, $count, $delete, $password, $nothing, $locked))
 $form.Add_Shown({ $form.Activate() })
 [void]$form.ShowDialog()
 `;
@@ -196,6 +200,103 @@ try {
   else console.log(`NOTE  guide.show without cards: ${guided.ok ? "ok" : guided.error?.code}`);
   await call("guide.clear");
 
+  // The older tools keep working beside the numbered ones; these mirror the Linux live check.
+  await call("windows", { focus: target.windowId });
+  const activeWindow = { windowId: target.windowId };
+  const quiet = await call("desktop.click", { label: "Does nothing", activeWindow });
+  check("a click by label on a control that does nothing reports no change", quiet.ok && quiet.data?.effect?.screenChanged === false, why(quiet));
+  const loud = await call("desktop.click", { label: "Count", activeWindow });
+  check("a click by label that changes the window reports the change", loud.ok && loud.data?.effect?.screenChanged === true, why(loud));
+  const disabled = await call("desktop.click", { label: "Locked", activeWindow });
+  check("a disabled control is refused by name", !disabled.ok && /disabled/i.test(why(disabled)), why(disabled));
+  const near = await call("desktop.click", { label: "Does not", activeWindow });
+  check("a near-miss name is refused and the real name is suggested", !near.ok && why(near).includes("Does nothing"), why(near));
+
+  const exact = "Zoë paid 5€ — “quoted” & 100% sure; a/b\\c";
+  seen = await call("see", { picture: "none" });
+  await call("type", { n: numberOf(list(), "entry", "Name"), text: exact });
+  await call("desktop.click", { label: "Save", activeWindow });
+  await sleep(500);
+  check("typed text arrives exactly (punctuation, accents, euro sign)", windowLog().includes("save " + exact), windowLog().split("\n").slice(-3).join(" | "));
+
+  const read = await call("screen.read", { windowId: target.windowId });
+  check("screen.read names the controls", read.ok && JSON.stringify(read.data).includes("Does nothing") && !JSON.stringify(read.data).includes("hunter2"), why(read));
+
+  const shot = await call("desktop.screenshot", { inline: true, includeActiveWindowOnly: true });
+  const shotId = shot.data?.inline?.screenshotId ?? shot.data?.screenshotMetadata?.screenshotId;
+  check("a screenshot comes back as an inline JPEG with an id", shot.ok && shot.image && typeof shotId === "string", why(shot));
+  const countBounds = (await call("ui.find", { query: "Count", role: "push button" })).data?.candidates?.find((item) => item.name === "Count")?.bounds;
+  const origin = shot.data?.screenshotMetadata?.screenOrigin;
+  const scale = shot.data?.inline?.scale ?? 1;
+  if (shotId !== undefined && countBounds !== undefined && origin !== undefined) {
+    const pressedBefore = (windowLog().match(/^count /gm) ?? []).length;
+    const byShot = await call("desktop.click", { screenshotId: shotId, imageX: Math.round((countBounds.x + countBounds.width / 2 - origin.x) * scale), imageY: Math.round((countBounds.y + countBounds.height / 2 - origin.y) * scale), activeWindow });
+    await sleep(500);
+    check("a click at a point in the picture lands on the control there", byShot.ok && (windowLog().match(/^count /gm) ?? []).length === pressedBefore + 1, why(byShot));
+  } else {
+    check("a click at a point in the picture lands on the control there", false, "no screenshot id, origin or bounds");
+  }
+  const unknownShot = await call("desktop.click", { screenshotId: "shot_unknown_000000", imageX: 5, imageY: 5, activeWindow });
+  check("an unknown screenshot id is refused", !unknownShot.ok, why(unknownShot));
+
+  const nameBounds = (await call("ui.find", { query: "Name", role: "entry" })).data?.candidates?.[0]?.bounds;
+  const nameValue = async () => /entry "Name"(?: = "([^"]*)")?/.exec(String((await call("see", { picture: "none" })).data?.list))?.[1] ?? "";
+  if (nameBounds !== undefined) {
+    const at = { x: nameBounds.x + 40, y: nameBounds.y + Math.round(nameBounds.height / 2), activeWindow };
+    const set = await call("desktop.set_field", { ...at, text: "first value" });
+    check("set_field replaces the text and reads it back", set.ok && (await nameValue()) === "first value", why(set));
+    const appended = await call("desktop.set_field", { ...at, text: " more", replace: false });
+    check("set_field with replace false appends at the end", appended.ok && (await nameValue()) === "first value more", `${why(appended)} value=${await nameValue()}`);
+    const cleared = await call("desktop.set_field", { ...at, text: "" });
+    check("set_field with empty text clears the field", cleared.ok && (await nameValue()) === "", why(cleared));
+  } else {
+    check("set_field replaces the text and reads it back", false, "the Name field was not found");
+  }
+  const passwordBounds = (await call("ui.find", { query: "Password" })).data?.candidates?.[0]?.bounds;
+  if (passwordBounds !== undefined) {
+    const secret = await call("desktop.set_field", { x: passwordBounds.x + 40, y: passwordBounds.y + Math.round(passwordBounds.height / 2), activeWindow, text: "nope" });
+    check("set_field refuses a password field", !secret.ok && /sensitive|password/i.test(why(secret)), why(secret));
+  } else {
+    check("set_field refuses a password field", false, "the password field was not found");
+  }
+
+  const missed = await call("computer.run_steps", { steps: [
+    { tool: "desktop.click", input: { label: "Count", activeWindow }, expect: { screenChanged: true } },
+    { tool: "desktop.click", input: { label: "Does nothing", activeWindow }, expect: { windowTitle: "Not this window" } },
+    { tool: "desktop.click", input: { label: "Count", activeWindow } }
+  ] });
+  check("a missed expectation stops the plan at that step", !missed.ok && /expectation/i.test(why(missed)), why(missed));
+  const textPlan = await call("computer.run_steps", { steps: [{ tool: "desktop.click", input: { label: "Count", activeWindow }, expect: { textVisible: "Count " } }] });
+  check("a textVisible expectation passes when the text is on screen", textPlan.ok === true, why(textPlan));
+
+  // A real Windows file dialog.
+  const picked = path.join(home, "picked.txt");
+  writeFileSync(picked, "x");
+  const dialogOut = path.join(home, "dialog.txt");
+  const dialogScript = path.join(home, "dialog.ps1");
+  writeFileSync(dialogScript, "Add-Type -AssemblyName System.Windows.Forms\n$d = New-Object System.Windows.Forms.OpenFileDialog\n$d.Title = 'Open File'\nif ($d.ShowDialog() -eq 'OK') { [System.IO.File]::WriteAllText($env:OSSEO_DIALOG_OUT, $d.FileName) }\n");
+  const dialogProcess = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", dialogScript], { env: { ...process.env, OSSEO_DIALOG_OUT: dialogOut }, stdio: "ignore" });
+  let dialog;
+  for (let i = 0; i < 40 && dialog === undefined; i += 1) {
+    await sleep(500);
+    dialog = (await call("windows")).data?.windows?.find((window) => window.title === "Open File");
+  }
+  check("Osseo lists an open file dialog", dialog !== undefined);
+  if (dialog !== undefined) {
+    await call("windows", { focus: dialog.windowId });
+    const bare = await call("desktop.file_dialog_select", { path: picked, windowId: dialog.windowId });
+    check("file_dialog_select asks before typing a path", !bare.ok && !existsSync(dialogOut), why(bare));
+    const preview = await call("desktop.file_dialog_select", { path: picked, windowId: dialog.windowId, dryRun: true });
+    const dialogToken = preview.confirmation?.tokenId;
+    if (dialogToken !== undefined) execFileSync(process.execPath, [CLI, "confirm", dialogToken], { env, stdio: "pipe" });
+    await call("windows", { focus: dialog.windowId });
+    const selected = await call("desktop.file_dialog_select", { path: picked, windowId: dialog.windowId, ...(dialogToken === undefined ? {} : { confirmationToken: dialogToken }) });
+    await sleep(800);
+    check("file_dialog_select picks the file and the dialog closes", selected.ok && existsSync(dialogOut) && readFileSync(dialogOut, "utf8") === picked, `${why(selected)} got=${existsSync(dialogOut) ? readFileSync(dialogOut, "utf8") : "nothing"}`);
+  }
+  if (dialogProcess.exitCode === null) spawn("taskkill", ["/pid", String(dialogProcess.pid), "/T", "/F"], { stdio: "ignore" });
+  await call("windows", { focus: target.windowId });
+
   const before = (await call("windows")).data?.windows?.map((window) => window.windowId) ?? [];
   const opened = await call("open", { app: "notepad" });
   let notepad;
@@ -219,6 +320,23 @@ try {
 
   const status = await call("status");
   check("status reports a usable desktop", status.ok === true && status.data?.desktop === undefined, why(status));
+
+  // Ten identical calls that change nothing make the agent pause itself.
+  await call("windows", { focus: target.windowId });
+  let paused;
+  for (let i = 0; i < 14 && paused === undefined; i += 1) {
+    const repeat = await call("desktop.click", { label: "Does nothing", activeWindow: { windowId: target.windowId } });
+    if (repeat.error?.code === "pause_requested" || /paus/i.test(JSON.stringify(repeat.observations ?? []))) paused = repeat;
+  }
+  check("identical calls that change nothing trigger a self-pause", paused !== undefined, "no pause after 14 calls");
+  execFileSync(process.execPath, [CLI, "agent", "resume", "--pause"], { env, stdio: "pipe" });
+
+  // Closing the client ends the session: the server and its cards must go with it.
+  await client.close();
+  client = undefined;
+  await sleep(6000);
+  const left = execFileSync("powershell.exe", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(home)}*' -and $_.CommandLine -match 'windows-overlay|windows-helper|mcp-server' }).Count`], { encoding: "utf8" }).trim();
+  check("ending the session ends the server, the helper and the cards", left === "0", `${left} processes left`);
 } catch (error) {
   check("harness", false, error instanceof Error ? error.stack : String(error));
 } finally {
