@@ -7,6 +7,7 @@
  *   npm run build && node scripts\windows-live-check.mjs [--cards]
  *
  * --cards runs the same checks with the side panel, screen edge, click ring and approval cards on screen.
+ * --host runs them through the shared per-user host, as `osseo start` does, and checks that two sessions share it.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -78,7 +79,9 @@ writeFileSync(formFile, FORM);
 const config = path.join(home, "config.json");
 const CARDS = process.argv.includes("--cards");
 writeFileSync(config, JSON.stringify({ schemaVersion: 1, overlay: CARDS ? { windows: true, frame: "always", targetRing: true } : { mode: "off" }, approvals: { chat: false } }));
-const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
+const HOST = process.argv.includes("--host");
+const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config, ...(HOST ? { OSSEO_HOST: "1" } : {}) };
+if (!HOST) delete env.OSSEO_HOST;
 delete env.OSSEO_TOOLS_PROFILE;
 
 let form;
@@ -306,6 +309,23 @@ try {
   if (dialogProcess.exitCode === null) spawn("taskkill", ["/pid", String(dialogProcess.pid), "/T", "/F"], { stdio: "ignore" });
   await call("windows", { focus: target.windowId });
 
+  if (HOST) {
+    const second = new Client({ name: "windows-live-check-2", version: "1" }, { capabilities: {} });
+    await second.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env }));
+    const reply = await second.callTool({ name: "see", arguments: { picture: "none" } }, undefined, { timeout: 120_000 });
+    const hostStatus = JSON.parse(execFileSync(process.execPath, [CLI, "host", "status", "--json"], { env, encoding: "utf8" }));
+    check("two sessions share one host", JSON.parse(reply.content.find((item) => item.type === "text").text).ok === true && (hostStatus.data ?? hostStatus).sessions === 2, JSON.stringify(hostStatus));
+    if (CARDS) {
+      await sleep(3000);
+      const drawing = execFileSync("powershell.exe", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${path.basename(home)}*' -and $_.CommandLine -like '*windows-overlay.ps1*' }).Count`], { encoding: "utf8" }).trim();
+      check("both sessions draw through one card process", drawing === "1", `${drawing} card processes`);
+    }
+    await second.close();
+    await sleep(1500);
+    const still = await call("status");
+    check("closing one session leaves the other working", still.ok === true, why(still));
+  }
+
   const before = (await call("windows")).data?.windows?.map((window) => window.windowId) ?? [];
   const opened = await call("open", { app: "notepad" });
   let notepad;
@@ -346,6 +366,11 @@ try {
   await client.close();
   client = undefined;
   await sleep(6000);
+  // The host outlives its sessions on purpose. Stopping it must leave nothing behind.
+  if (HOST) {
+    execFileSync(process.execPath, [CLI, "host", "stop"], { env, stdio: "pipe" });
+    await sleep(6000);
+  }
   const left = execFileSync("powershell.exe", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${path.basename(home)}*' -and $_.CommandLine -match 'windows-overlay.ps1|windows-helper.ps1|mcp-server' } | ForEach-Object { '{0} {1}' -f $_.Name, $_.CommandLine }`], { encoding: "utf8" }).trim();
   check("ending the session ends the server, the helper and the cards", left === "", left);
 } catch (error) {

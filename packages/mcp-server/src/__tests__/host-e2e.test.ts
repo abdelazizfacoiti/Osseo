@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import net from "node:net";
+import { connectToHost } from "@osseo/core";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,10 +60,11 @@ describe.skipIf(!built)("host end to end", () => {
       expect(ra.result?.content?.length).toBeGreaterThan(0);
 
       // Stop the host through its socket, then call again.
+      const operator = await connectToHost(home);
       const reply: string = await new Promise((resolve) => {
-        const s = net.connect(path.join(home, "run", "host.sock"));
+        const s = operator;
         s.setEncoding("utf8");
-        s.once("connect", () => s.write('{"shutdown":true}\n'));
+        s.write('{"shutdown":true}\n');
         s.once("data", (d: string) => { s.destroy(); resolve(d); });
         s.once("error", () => resolve("error"));
       });

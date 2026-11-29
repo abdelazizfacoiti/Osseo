@@ -4,6 +4,7 @@ import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { connectToHost, hostSocketAddress } from "@osseo/core";
 
 /*
  * `osseo host status|start|stop|restart`: the per-user host that OSSEO_HOST=1
@@ -65,7 +66,7 @@ async function acquireLock(agentHome: string, deps: HostDeps): Promise<(() => Pr
   return undefined;
 }
 
-const socketPath = (agentHome: string): string => path.join(agentHome, "run", "host.sock");
+const socketPath = (agentHome: string): string => hostSocketAddress(agentHome);
 const pidPath = (agentHome: string): string => path.join(agentHome, "run", "host.pid");
 const fail = (command: string, error: string): Output => ({ ok: false, command, error });
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,14 +80,19 @@ async function readPid(agentHome: string): Promise<number | undefined> {
 
 /** Sends one operator message; resolves with the reply object, "no_host", or "no_reply". */
 async function ask(agentHome: string, message: unknown, timeoutMs = 2000): Promise<Record<string, unknown> | "no_host" | "no_reply"> {
+  let client: net.Socket;
+  try {
+    client = await connectToHost(agentHome);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "OSSEO_HOST_AUTH" ? "no_reply" : "no_host";
+  }
   return await new Promise((resolve) => {
-    const client = net.connect(socketPath(agentHome));
     let buffer = "";
     const done = (value: Record<string, unknown> | "no_host" | "no_reply"): void => { clearTimeout(timer); client.destroy(); resolve(value); };
     const timer = setTimeout(() => done("no_reply"), timeoutMs);
     client.setEncoding("utf8");
-    client.once("connect", () => client.write(`${JSON.stringify(message)}\n`));
     client.once("error", () => done("no_host"));
+    client.write(`${JSON.stringify(message)}\n`);
     client.on("data", (chunk: string) => {
       buffer += chunk;
       const newline = buffer.indexOf("\n");
@@ -150,7 +156,7 @@ async function start(agentHome: string, deps: HostDeps): Promise<Output> {
     let childPid: number | undefined;
     if (deps.spawnHost !== undefined) childPid = deps.spawnHost(deps.node ?? process.execPath, entry, env);
     else {
-      const child = spawn(deps.node ?? process.execPath, [entry], { detached: true, stdio: "ignore", env });
+      const child = spawn(deps.node ?? process.execPath, [entry], { detached: true, stdio: "ignore", env, windowsHide: true });
       child.on("error", () => undefined);
       child.unref();
       childPid = child.pid;

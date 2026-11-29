@@ -28,3 +28,4 @@ export * from "./memory.js";
 export * from "./platform.js";
 export * from "./private-directory.js";
 export * from "./policy-file.js";
+export * from "./host-channel.js";

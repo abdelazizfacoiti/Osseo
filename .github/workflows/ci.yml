@@ -81,6 +81,8 @@ jobs:
         if: always()
       - run: node scripts/windows-live-check.mjs --cards
         if: always()
+      - run: node scripts/windows-live-check.mjs --cards --host
+        if: always()
       - run: node scripts/windows-browser-check.mjs
         if: always()
       - run: node scripts/windows-see-check.mjs

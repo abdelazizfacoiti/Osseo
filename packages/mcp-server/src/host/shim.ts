@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { connectToHost } from "@osseo/core";
 import { HOST_PROTOCOL, LineReader, encodeLine, jsonRpcError } from "./protocol.js";
 import { hostPaths, probeSocket } from "./socket.js";
 import { acquireStartLock } from "./start-lock.js";
@@ -35,18 +36,14 @@ export function defaultHostEntry(): string {
 }
 
 function defaultStartHost(): void {
-  const child = spawn(process.execPath, [defaultHostEntry()], { detached: true, stdio: "ignore", env: process.env });
+  const child = spawn(process.execPath, [defaultHostEntry()], { detached: true, stdio: "ignore", env: process.env, windowsHide: true });
   child.on("error", () => undefined);
   child.unref();
 }
 
 async function connectWithStart(options: ShimOptions): Promise<net.Socket> {
-  const { socket: socketPath } = hostPaths(options.agentHome);
-  const attempt = (): Promise<net.Socket | undefined> => new Promise((resolve) => {
-    const client = net.connect(socketPath);
-    client.once("connect", () => { client.removeAllListeners("error"); resolve(client); });
-    client.once("error", () => { client.destroy(); resolve(undefined); });
-  });
+  // The address is read on every try: on Windows a new host records a new pipe name.
+  const attempt = (): Promise<net.Socket | undefined> => connectToHost(options.agentHome).catch(() => undefined);
   let connected = await attempt();
   if (connected !== undefined) return connected;
   // Connect failed: start a host through the start lock (one starter wins; the others only retry), then connect again.
@@ -55,7 +52,7 @@ async function connectWithStart(options: ShimOptions): Promise<net.Socket> {
     if (lock !== undefined) {
       connected = await attempt();
       if (connected !== undefined) return connected;
-      if ((await probeSocket(socketPath, 300)) !== "live") (options.startHost ?? defaultStartHost)();
+      if ((await probeSocket(hostPaths(options.agentHome).socket, 300)) !== "live") (options.startHost ?? defaultStartHost)();
     }
     const deadline = Date.now() + (options.startWaitMs ?? 10_000);
     while (Date.now() < deadline) {

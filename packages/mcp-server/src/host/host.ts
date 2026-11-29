@@ -1,5 +1,6 @@
 import type net from "node:net";
 import { randomBytes } from "node:crypto";
+import { createHostAuth } from "@osseo/core";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { HOST_PROTOCOL, LineReader, encodeLine, jsonRpcError, parseHello } from "./protocol.js";
 import { DEFAULT_LEASE_WAIT_MS, HostLease } from "./lease.js";
@@ -59,10 +60,19 @@ export const DEFAULT_IDLE_EXIT_MS = 10 * 60_000;
 async function defaultCreateRenderer(): Promise<OverlayRenderer> {
   // Same renderer options as the per-session path in server.ts, built once for the host.
   const { loadOsseoConfig } = await import("@osseo/core");
-  const { createOverlayRenderer } = await import("@osseo/app-overlay");
+  const { createOverlayRenderer, WindowsOverlayRenderer, windowsOverlayEnabled } = await import("@osseo/app-overlay");
+  const { describeDesktopPlatform } = await import("@osseo/core");
   const { inputGuardPath } = await import("../input-guard.js");
   const config = await loadOsseoConfig();
-  return createOverlayRenderer(config.overlay?.rendererMode ?? config.overlayRendererMode ?? "auto", {
+  const requested = config.overlay?.rendererMode ?? config.overlayRendererMode ?? "auto";
+  if (describeDesktopPlatform().os === "windows" && windowsOverlayEnabled(process.env, config.overlay?.windows) && (requested === "auto" || requested === "gtk3-native")) {
+    return new WindowsOverlayRenderer({
+      osseoDir: config.osseoDir,
+      sessionId: `host_${process.pid}`,
+      visual: { layout: config.overlay?.layout ?? "dock", dockSide: config.overlay?.dockSide ?? "right", dockWidthPercent: config.overlay?.dockWidthPercent ?? 18, dockReserveSpace: config.overlay?.dockReserveSpace ?? true }
+    });
+  }
+  return createOverlayRenderer(requested, {
     sessionId: `host_${process.pid}`,
     inputGuardPath: inputGuardPath(config.osseoDir),
     visual: {
@@ -120,7 +130,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   let resolveClosed: (reason: string) => void = () => undefined;
   const closed = new Promise<string>((resolve) => { resolveClosed = resolve; });
 
-  const server = await listenOnHostSocket(agentHome, (socket) => handle(socket));
+  const listener = await listenOnHostSocket(agentHome, (socket) => handle(socket));
+  const server = listener.server;
 
   const status = (): Record<string, unknown> => ({
     pid: process.pid, protocol: HOST_PROTOCOL, startedAt, sessions: sessions.size,
@@ -150,7 +161,17 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       transport?.receive(message as JSONRPCMessage);
     };
 
+    // Windows: nothing is read as a request until the other end has proved it knows the secret.
+    let authenticate = listener.token === undefined ? undefined : createHostAuth(listener.token);
+
     const onLine = (line: string): void => {
+      if (authenticate !== undefined) {
+        const step = authenticate(line);
+        if (step.state === "continue") write(step.reply);
+        else if (step.state === "accepted") authenticate = undefined;
+        else socket.destroy();
+        return;
+      }
       if (phase === "starting") { backlog.push(line); return; }
       if (phase === "ready") { dispatch(line); return; }
       let message: unknown;
