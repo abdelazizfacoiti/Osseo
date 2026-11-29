@@ -368,6 +368,20 @@ try {
     check("shortcut remove takes it away", shortcut("status").includes('"installed": false'));
   }
 
+  const tray = (...args) => execFileSync(process.execPath, [CLI, "tray", ...args], { env, encoding: "utf8" });
+  const trayState = () => { try { return readFileSync(path.join(home, "run", "tray.state"), "utf8"); } catch { return ""; } };
+  const waitState = async (wanted) => { for (let i = 0; i < 40 && trayState() !== wanted; i += 1) await sleep(500); return trayState(); };
+  try {
+    tray("start");
+    check("the tray icon starts and shows running", (await waitState("running")) === "running" && tray("status").includes('"running": true'), `state=${trayState()} ${tray("status")}`);
+    execFileSync(process.execPath, [CLI, "agent", "stop"], { env, stdio: "pipe" });
+    check("the tray follows the agent to stopped", (await waitState("stopped")) === "stopped", `state=${trayState()}`);
+    execFileSync(process.execPath, [CLI, "agent", "resume", "--stop"], { env, stdio: "pipe" });
+  } finally {
+    tray("stop");
+  }
+  check("tray stop ends it", tray("status").includes('"running": false'), tray("status"));
+
   const status = await call("status");
   check("status reports a usable desktop", status.ok === true && status.data?.desktop === undefined, why(status));
 

@@ -1,3 +1,4 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,5 +82,22 @@ describe("osseo tray", () => {
 
   it("prints usage for an unknown action", async () => {
     expect((await trayCommand(["wat"], home(), stub().deps)).ok).toBe(false);
+  });
+});
+
+describe("osseo tray on Windows", () => {
+  it("writes the PowerShell tray and passes paths only through the environment", async () => {
+    const agentHome = await mkdtemp(path.join(os.tmpdir(), "osseo-wintray-"));
+    const spawned: Array<{ command: string; args: string[]; env: NodeJS.ProcessEnv }> = [];
+    try {
+      const result = await trayCommand(["start"], agentHome, { platform: "win32", node: "C:\\n d\\node.exe", entry: "C:\\o's\\cli.js", env: {}, processAlive: () => false, spawnProcess: (command, args, env) => { spawned.push({ command, args, env }); return { pid: 4242, unref: () => undefined }; } });
+      expect(result.ok).toBe(true);
+      expect(spawned[0]!.command).toBe("powershell.exe");
+      expect(spawned[0]!.args.join(" ")).not.toContain("cli.js");
+      expect(spawned[0]!.env.OSSEO_TRAY_ENTRY).toBe("C:\\o's\\cli.js");
+      expect(await readFile(path.join(agentHome, "run", "windows-tray.ps1"), "utf8")).toContain("NotifyIcon");
+    } finally {
+      await rm(agentHome, { recursive: true, force: true });
+    }
   });
 });

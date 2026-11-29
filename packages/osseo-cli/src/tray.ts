@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { WINDOWS_TRAY_SCRIPT } from "@osseo/app-overlay";
 
 /*
  * `osseo tray start|stop|status`: a status-notifier tray icon (tray.py)
@@ -24,6 +25,8 @@ export interface TrayDeps {
   node?: string;
   entry?: string;
   env?: NodeJS.ProcessEnv;
+  /** Test seam: defaults to this machine. */
+  platform?: NodeJS.Platform;
 }
 
 interface PidRecord { pid: number; startedAt: string }
@@ -39,7 +42,7 @@ function defaultAlive(pid: number): boolean {
 function defaultKill(pid: number): void { process.kill(pid, "SIGTERM"); }
 
 function defaultSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): TraySpawned {
-  const child = spawn(command, args, { detached: true, stdio: "ignore", shell: false, env });
+  const child = spawn(command, args, { detached: true, stdio: "ignore", shell: false, env, windowsHide: true });
   child.on("error", () => undefined);
   return child;
 }
@@ -77,12 +80,22 @@ export async function trayCommand(args: string[], agentHome: string, deps: TrayD
   if (action === "start") {
     const existing = await runningTray(agentHome, alive);
     if (existing !== undefined) return fail("tray start", `tray_already_running (pid ${existing.pid}); stop it with: osseo tray stop`);
-    const script = deps.scriptPath ?? fileURLToPath(new URL("../../app-overlay/runtime/tray.py", import.meta.url));
     const node = deps.node ?? process.execPath;
     const entry = deps.entry ?? process.argv[1] ?? "";
     const spawnProcess = deps.spawnProcess ?? defaultSpawn;
-    // The icon goes on the person's own session bus, so it inherits the caller's environment.
-    const tray = spawnProcess("python3", [script, "--agent-home", agentHome, "--node", node, "--entry", entry], deps.env ?? process.env);
+    const env = deps.env ?? process.env;
+    let tray: TraySpawned;
+    if ((deps.platform ?? process.platform) === "win32") {
+      const script = path.join(agentHome, "run", "windows-tray.ps1");
+      await mkdir(path.dirname(script), { recursive: true });
+      await writeFile(script, WINDOWS_TRAY_SCRIPT, "utf8");
+      // Paths travel in the environment, so none is ever parsed as PowerShell.
+      tray = spawnProcess("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...env, OSSEO_TRAY_HOME: agentHome, OSSEO_TRAY_NODE: node, OSSEO_TRAY_ENTRY: entry });
+    } else {
+      const script = deps.scriptPath ?? fileURLToPath(new URL("../../app-overlay/runtime/tray.py", import.meta.url));
+      // The icon goes on the person's own session bus, so it inherits the caller's environment.
+      tray = spawnProcess("python3", [script, "--agent-home", agentHome, "--node", node, "--entry", entry], env);
+    }
     if (tray.pid === undefined) return fail("tray start", "tray_spawn_failed");
     tray.unref();
     await writePid(agentHome, { pid: tray.pid, startedAt: new Date().toISOString() });

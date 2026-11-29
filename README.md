@@ -84,7 +84,7 @@ osseo integrations claude add --apply   # or: codex, cursor, opencode, copilot, 
 
 A real mouse click on a card's **Stop** button is not yet confirmed on Windows, so keep `osseo agent stop` ready (`osseo agent resume --stop` lets the agent continue). `osseo doctor` shows whether desktop control starts. Connecting a client from an installed Windows build is still being tested, so please [report](https://github.com/abdelazizfacoiti/Osseo/issues) what fails.
 
-To stop the agent from the keyboard, run `osseo shortcut install --apply`, then press **Ctrl+Alt+Shift+X**. Not on Windows yet: a tray icon and background placement. See [platforms](docs/platforms.md).
+To stop the agent from the keyboard, run `osseo shortcut install --apply`, then press **Ctrl+Alt+Shift+X**. `osseo tray start` adds a tray icon with Stop, Pause and Resume. Not on Windows yet: background placement. See [platforms](docs/platforms.md).
 
 ## What you see
 
