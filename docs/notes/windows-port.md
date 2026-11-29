@@ -31,6 +31,11 @@ check passed. A handler now gets the hook's table and the event function as capt
 `LLMHF_INJECTED` (flags 1): the SPICE agent (`vdagent`) resends the pointer with software input. The guard refused
 them, correctly. Stop the `spice-agent` service in a test VM to send the pointer through the virtual tablet.
 
+**Parity checks (2026-11-29):** `windows-live-check.mjs` passes 44/44, and 47/47 with `--cards`, on `windows-latest`.
+Bugs it found and that are fixed: scrolling down or left, screenshots while cards were on, the click ring showing up
+in after-pictures, the Open dialog shortcut, near-miss label suggestions, Osseo's cards listed as windows, guide mode
+marks, the helper outliving its session, and screenshots refused under a short temp path.
+
 ## Windows desktop (W2)
 
 `packages/os-windows` fills the same contract as the Linux adapter. TypeScript holds the logic; one
