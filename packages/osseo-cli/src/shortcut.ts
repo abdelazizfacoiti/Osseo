@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { windowsShortcutCommand, type WindowsShortcutDeps } from "./windows-shortcut.js";
 
 /*
  * `osseo shortcut status|install|remove`: a GNOME custom keyboard shortcut
@@ -25,6 +26,9 @@ export interface ShortcutDeps {
   /** Node binary; default process.execPath. */
   node?: string;
   env?: NodeJS.ProcessEnv;
+  /** Test seam: defaults to this machine. */
+  platform?: NodeJS.Platform;
+  windows?: WindowsShortcutDeps;
 }
 
 export const DEFAULT_BINDING = "<Control><Shift><Alt>Escape";
@@ -94,6 +98,11 @@ export async function shortcutCommand(args: string[], agentHome: string, deps: S
   const sub = args[0];
   if (sub !== "status" && sub !== "install" && sub !== "remove") return fail("shortcut", "usage: osseo shortcut status | install [--binding <accelerator>] [--apply] | remove [--apply]");
   const command = `shortcut ${sub}`;
+  if ((deps.platform ?? process.platform) === "win32") {
+    const parsed = parseFlags(args);
+    const wanted = parsed.values.get("binding");
+    return await windowsShortcutCommand(sub, { apply: parsed.flags.has("apply"), ...(wanted === undefined ? {} : { binding: wanted }) }, deps.windows);
+  }
   const env = deps.env ?? process.env;
   const run = deps.run ?? defaultRun;
   const desktop = env.XDG_CURRENT_DESKTOP ?? "";

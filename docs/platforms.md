@@ -38,7 +38,7 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 
 ## Known limits
 
-- On Windows there is no tray icon, viewer window, background placement or Stop keyboard shortcut yet.
+- On Windows there is no tray icon, viewer window or background placement yet.
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:
   it works, but it is slower and less exact than numbered controls.
 - Password, one-time-code and card fields are never typed into, on any platform.

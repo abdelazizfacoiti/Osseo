@@ -347,6 +347,27 @@ try {
   check("agent stop refuses the next action", refused.error?.code === "emergency_stop_requested", why(refused));
   execFileSync(process.execPath, [CLI, "agent", "resume", "--stop"], { env, stdio: "pipe" });
 
+  // The Stop keyboard shortcut. It writes to this test's own Start menu entry and removes it afterwards.
+  const shortcut = (...args) => execFileSync(process.execPath, [CLI, "shortcut", ...args], { env, encoding: "utf8" });
+  if (!shortcut("status").includes('"installed": false')) {
+    console.log("NOTE  a Stop shortcut is already installed on this machine; its check is skipped");
+  } else {
+    try {
+      shortcut("install", "--apply");
+      check("shortcut install writes the Stop hotkey", shortcut("status").includes('"installed": true'), shortcut("status"));
+      await sleep(5000); // Explorer notices a new Start menu entry after a moment.
+      await call("windows", { focus: target.windowId });
+      await call("key", { keys: ["ctrl", "alt", "shift", "x"] });
+      let stopped = false;
+      for (let i = 0; i < 30 && !stopped; i += 1) { await sleep(500); stopped = existsSync(path.join(home, "run", "stop.requested")); }
+      console.log(`NOTE  pressing the hotkey on this machine ${stopped ? "stopped the agent" : "did not reach Explorer (no stop flag within 15 s)"}`);
+      if (stopped) execFileSync(process.execPath, [CLI, "agent", "resume", "--stop"], { env, stdio: "pipe" });
+    } finally {
+      shortcut("remove", "--apply");
+    }
+    check("shortcut remove takes it away", shortcut("status").includes('"installed": false'));
+  }
+
   const status = await call("status");
   check("status reports a usable desktop", status.ok === true && status.data?.desktop === undefined, why(status));
 

@@ -27,7 +27,7 @@ function fake(initialList: string[], slot: Record<string, string> = {}) {
   };
   return { run, calls, get list() { return list; }, keys };
 }
-const gnome = (f: ReturnType<typeof fake>, extra = {}) => ({ run: f.run, env: { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, hasGsettings: () => true, exists: () => true, cliEntry: "/opt/ah/cli.js", node: "/usr/bin/node", ...extra });
+const gnome = (f: ReturnType<typeof fake>, extra = {}) => ({ platform: "linux" as const, run: f.run, env: { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, hasGsettings: () => true, exists: () => true, cliEntry: "/opt/ah/cli.js", node: "/usr/bin/node", ...extra });
 const wrapper = () => path.join(home, "bin", "osseo-stop");
 
 describe("shortcut", () => {
