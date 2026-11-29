@@ -357,6 +357,43 @@ function Get-PointerResult {
   return [ordered]@{ x = $point.X; y = $point.Y; down = $down }
 }
 
+# Text on a saved picture, from the OCR engine built into Windows (Windows.Media.Ocr). Local only.
+function Wait-OcrOperation($operation, [type]$resultType) {
+  if ($null -eq $script:asTask) {
+    $name = 'IAsyncOperation' + [char]96 + '1'
+    $script:asTask = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq $name })[0]
+  }
+  $task = $script:asTask.MakeGenericMethod($resultType).Invoke($null, @($operation))
+  if (-not $task.Wait(12000)) { Throw-HelperError 'ocr_timeout' 'Windows OCR did not finish in time.' }
+  return $task.Result
+}
+
+function Get-OcrResult($p) {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+  $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+  $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  if ($null -eq $engine) { Throw-HelperError 'ocr_backend_unavailable' 'Windows has no OCR language installed for this account.' }
+  $file = Wait-OcrOperation ([Windows.Storage.StorageFile]::GetFileFromPathAsync((Get-StrParam $p 'path' ''))) ([Windows.Storage.StorageFile])
+  $stream = Wait-OcrOperation ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  try {
+    $decoder = Wait-OcrOperation ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bitmap = Wait-OcrOperation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $result = Wait-OcrOperation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    $words = New-Object System.Collections.ArrayList
+    $lineNumber = 0
+    foreach ($line in $result.Lines) {
+      $lineNumber += 1
+      foreach ($word in $line.Words) {
+        $r = $word.BoundingRect
+        [void]$words.Add([ordered]@{ text = [string]$word.Text; line = $lineNumber; x = [int]$r.X; y = [int]$r.Y; width = [int]$r.Width; height = [int]$r.Height })
+      }
+    }
+    return [ordered]@{ width = [int]$decoder.PixelWidth; height = [int]$decoder.PixelHeight; words = $words.ToArray() }
+  } finally { $stream.Dispose() }
+}
+
 function Get-IdleResult {
   $info = New-Object AhNative.LASTINPUTINFO
   $info.cbSize = [uint32]8
@@ -384,6 +421,7 @@ function Invoke-HelperMethod([string]$method, $p) {
     'clipboard.set' { return Set-ClipboardResult (Get-StrParam $p 'text' '') }
     'idle' { return Get-IdleResult }
     'pointer.state' { return Get-PointerResult }
+    'ocr' { return Get-OcrResult $p }
     default { Throw-HelperError 'unknown_method' ('Unknown method ' + $method) }
   }
 }

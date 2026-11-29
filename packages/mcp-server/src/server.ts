@@ -108,7 +108,7 @@ import {
   shouldUseWaylandPortal
 } from "@osseo/os-linux";
 import { OVERLAY_FRAME_THICKNESS } from "./frame-trim.js";
-import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl } from "@osseo/os-windows";
+import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, type OcrReply } from "@osseo/os-windows";
 import { createOverlayRenderer, sweepOrphanedOverlayRenderers, VisualSurfaceCoordinator, WindowsOverlayRenderer, windowsOverlayEnabled, type OverlayRenderer } from "@osseo/app-overlay";
 import type { OsseoMcpContext, LinuxAutomation } from "./context.js";
 import { createDesktopTools } from "./tools/desktop.js";
@@ -500,7 +500,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     : undefined;
   const linux: LinuxAutomation = windowsHelper !== undefined
     // xdg-open does not exist on Windows: the default browser opens through the shell's own handler.
-    ? { ...baseLinux, ...createWindowsDesktop(windowsHelper), openUrl: (input) => openWindowsUrl(input) }
+    ? { ...baseLinux, ...createWindowsDesktop(windowsHelper), openUrl: (input) => openWindowsUrl(input), analyzeImage: (input) => analyzeWindowsImage(windowsHelper, input) }
     : waylandPortal === undefined ? baseLinux : { ...baseLinux, ...createPortalDesktop(waylandPortal) };
   const serverModulePath = fileURLToPath(import.meta.url);
   const runtime = {
@@ -724,6 +724,23 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     context,
     closeResources
   };
+}
+
+/** Windows OCR through the same parsing, redaction and cache as Tesseract on Linux. */
+async function analyzeWindowsImage(helper: WindowsHelperProcess, input: Parameters<typeof analyzeLinuxImage>[0]): ReturnType<typeof analyzeLinuxImage> {
+  const result = await analyzeLinuxImage(input, {
+    tesseractPath: "windows-ocr",
+    run: async (_command, args) => {
+      try {
+        const reply = await helper.request<OcrReply>("ocr", { path: args[0] }, 30_000);
+        return { exitCode: 0, stdout: toTesseractTsv(reply), timedOut: false, truncated: false };
+      } catch {
+        return { exitCode: 1, stdout: "", timedOut: false, truncated: false };
+      }
+    }
+  });
+  if (result.backend !== "tesseract") return result;
+  return { ...result, backend: "windows-ocr", reason: result.supported ? "Local Windows OCR completed." : result.reason };
 }
 
 // Upper bound on cleanup after the client is gone. Past it the process exits anyway, so a wedged

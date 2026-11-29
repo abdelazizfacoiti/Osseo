@@ -124,6 +124,11 @@ try {
   check("see returns a picture without ffmpeg", pictured.ok && pictured.image && pictured.data.pictureMap !== undefined, why(pictured));
   seen = pictured;
 
+  const ocr = await call("vision.find_text_on_screen", { query: "account" });
+  const box = ocr.data?.matches?.[0]?.screenBounds;
+  const frame = (await call("windows")).data?.windows?.find((window) => window.windowId === target.windowId)?.bounds;
+  check("text on screen is read with Windows OCR, with its place on screen", ocr.ok && box !== undefined && frame !== undefined && box.x >= frame.x && box.x < frame.x + frame.width && box.y >= frame.y && box.y < frame.y + frame.height, `${why(ocr)} frame=${JSON.stringify(frame)}`);
+
   const typed = await call("type", { n: numberOf(list(), "entry", "Name"), text: "Ada Lovelace" });
   check("type fills the numbered field", typed.ok === true, why(typed));
   seen = await call("see", { picture: "none" });
