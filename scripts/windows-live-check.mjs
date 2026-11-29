@@ -4,7 +4,9 @@
  * agent does. It opens its own test window (and one Notepad), moves the mouse and types, so run it on a test machine
  * or in CI.
  *
- *   npm run build && node scripts\windows-live-check.mjs
+ *   npm run build && node scripts\windows-live-check.mjs [--cards]
+ *
+ * --cards runs the same checks with the side panel, screen edge, click ring and approval cards on screen.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -70,7 +72,8 @@ const windowLog = () => readFileSync(logFile, "utf8");
 const formFile = path.join(home, "form.ps1");
 writeFileSync(formFile, FORM);
 const config = path.join(home, "config.json");
-writeFileSync(config, JSON.stringify({ schemaVersion: 1, overlay: { mode: "off" }, approvals: { chat: false } }));
+const CARDS = process.argv.includes("--cards");
+writeFileSync(config, JSON.stringify({ schemaVersion: 1, overlay: CARDS ? { windows: true, frame: "always", targetRing: true } : { mode: "off" }, approvals: { chat: false } }));
 const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
 delete env.OSSEO_TOOLS_PROFILE;
 
@@ -101,6 +104,8 @@ try {
   }
   check("windows lists the test window", target !== undefined);
   if (target === undefined) throw new Error("no test window");
+
+  if (CARDS) await sleep(12_000); // The card process takes about ten seconds to start the first time.
 
   const focus = await call("windows", { focus: target.windowId });
   check("windows focuses it", focus.ok === true, why(focus));
@@ -161,6 +166,14 @@ try {
   const asked = await call("click", { n: numberOf(list(), "button", "Delete account") });
   await sleep(500);
   check("a delete button asks first and nothing is pressed", asked.error?.code === "confirmation_required" && !windowLog().includes("deleted"), why(asked));
+  if (CARDS) {
+    await sleep(2500);
+    const activity = JSON.parse(readFileSync(path.join(home, "run", "activity.json"), "utf8"));
+    check("the cards are drawn while an approval waits", activity.overlay?.started === true && activity.overlay?.visible === true, JSON.stringify(activity.overlay));
+    const listed = await call("windows");
+    const cardWindows = (listed.data?.windows ?? []).filter((window) => window.title === "Osseo overlay");
+    check("Osseo's own cards are not offered to the agent as windows", cardWindows.length === 0, `${cardWindows.length} card windows listed`);
+  }
   const token = asked.confirmation?.tokenId;
   if (token !== undefined) {
     execFileSync(process.execPath, [CLI, "confirm", token], { env, stdio: "pipe" });
@@ -173,6 +186,15 @@ try {
   } else {
     check("after osseo confirm the same click runs once", false, "no token");
   }
+
+  seen = await call("see", { picture: "none" });
+  const dragged = await call("drag", { fromN: numberOf(list(), "button", "Save"), toN: numberOf(list(), "button", "Count") });
+  check("drag runs between numbered elements", dragged.ok === true, why(dragged));
+
+  const guided = await call("guide.show", { steps: [{ label: "Count", text: "Press Count here" }] });
+  if (CARDS) check("guide mode draws a mark on a named control", guided.ok === true, why(guided));
+  else console.log(`NOTE  guide.show without cards: ${guided.ok ? "ok" : guided.error?.code}`);
+  await call("guide.clear");
 
   const before = (await call("windows")).data?.windows?.map((window) => window.windowId) ?? [];
   const opened = await call("open", { app: "notepad" });
