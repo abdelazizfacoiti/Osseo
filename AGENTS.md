@@ -25,13 +25,12 @@ GUI clicking/typing is fallback only. Use guide mode for unsupported or sensitiv
 
 **Accuracy, cost, and Windows** (plan: Osseo accuracy, cost, and Windows). Milestones 1–3 are done: verified actions, label and screenshot-id targeting, set_field with read-back, file dialogs, lean results, `screen.read`, plan expectations, and the form benchmark gate. Milestone 4 (Windows) is in progress: W1 (headless: paths, shell rules, process trees, browser discovery, access lists, start-up guards) and W2 (desktop adapter: PowerShell helper, windows, screenshots, SendInput, clipboard, and UI Automation behind `ui.*`, `screen.read`, label clicks and `set_field` read-back; no OCR on Windows) pass on Windows 11 (`scripts\windows-check.ps1`, 12 of 12, and `scripts\windows-desktop-check.ps1`, 32 of 32, both 2026-11-16). W4 packaging: the install dry run passes, but the zip cannot be built on Windows yet (`npm run release:build` needs the Linux stage) and no real install has run (`scripts/install.ps1`, `npm run release:build:windows`, zip updates by junction, `cmd /c` client entries, Task Scheduler schedules); W3 (overlay) is written. Its safety guard passes on Windows 11 (`scripts/windows-overlay-smoke.mjs`, 10 of 10, 2026-11-16), and so does the dock strip that reserves work area (`scripts/windows-dock-smoke.mjs`, 17 of 17 including the agent's Chrome maximized, 2026-11-16). The agent's own Chrome passes (`browser.open`, form fill and submit, `scripts/windows-browser-check.mjs`, 6 of 6, 2026-11-16). The numbered tools (`open`, `see`, `type`, `click`, `wait`) pass on the agent's Chrome (`scripts/windows-see-check.mjs`, 7 of 7, 2026-11-16); `see` on the person's own Chrome lists only its chrome, by design. The cards turn on with `overlay.windows` in `config.json` or `OSSEO_WINDOWS_OVERLAY=1`. The card look follows the Linux card (checked on a screenshot). The Windows zip is built from the stage on Windows (`npm run release:build -- --stage-only`). W4 is installed on this account, and the update and rollback are verified (2026-11-17). Still to do: a person's real click on Stop with the current build (`windows-overlay-smoke.mjs`, open since 2026-11-17). Keep the P0 rules: previews and confirmation tokens for consequential actions, stop/takeover, audit, and truthful manifests. Verify source, tests, build, and smoke before claiming completion.
 
-**Windows parity (2026-11-29, supersedes the older Windows notes above):** `scripts/windows-live-check.mjs` (the
-Windows counterpart of `check:live`, also with `--cards`) runs in the `windows-desktop` CI job and passes 44/44 and
-47/47. That runner has Defender real-time protection off. On a normal Windows 11, Defender blocks
-`windows-helper.ps1`; do not disguise the script, add exclusions or turn protection off to get around it. Still
-missing against Linux: background placement and so its viewer. The tray (`windows-tray-script.ts`, started with
-Start-Process because detached PowerShell exits at once) and the Stop shortcut (`windows-shortcut.ts`) work. The shared host works on Windows over a
-named pipe with a mutual proof (`packages/core/src/host-channel.ts`); the live check's `--host` run covers it.
+**Windows parity (2026-11-29):** desktop control (windows, capture, input, clipboard, pointer, idle) runs in the Node
+process through koffi 3.3.8 (`packages/os-windows/src/native-desktop.ts`); the PowerShell helper keeps UI Automation,
+OCR and the JPEG conversion and captures nothing. With Defender real-time protection on, in a Windows 11 VM: desktop
+check 32/32, `windows-live-check.mjs --cards` 50/50, `--cards --host` 53/53, no detections. The Windows zip allows one
+native file, koffi's win32-x64 build, so it must be built from a stage made on Windows. Still missing against Linux:
+background placement and its viewer. A person's own click on a card is unverified (VM clicks arrive injected).
 
 ## Architecture rules
 

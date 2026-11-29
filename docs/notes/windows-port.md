@@ -31,6 +31,10 @@ check passed. A handler now gets the hook's table and the event function as capt
 `LLMHF_INJECTED` (flags 1): the SPICE agent (`vdagent`) resends the pointer with software input. The guard refused
 them, correctly. Stop the `spice-agent` service in a test VM to send the pointer through the virtual tablet.
 
+**Native desktop (2026-11-29):** `native-desktop.ts` answers windows, capture (GDI BitBlt without CAPTUREBLT, so
+layered cards stay out as with CopyFromScreen), input, clipboard, pointer and idle through koffi; the helper keeps
+UI Automation, OCR and `image.jpeg`. Checked with Defender on: no detections.
+
 **Parity checks (2026-11-29):** `windows-live-check.mjs` passes 44/44, and 47/47 with `--cards`, on `windows-latest`.
 Bugs it found and that are fixed: scrolling down or left, screenshots while cards were on, the click ring showing up
 in after-pictures, the Open dialog shortcut, near-miss label suggestions, Osseo's cards listed as windows, guide mode

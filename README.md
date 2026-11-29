@@ -64,7 +64,7 @@ In prompts, say "use Osseo" rather than "don't use MCP": Osseo is itself an MCP 
 
 ## Quick start (Windows, experimental)
 
-> **Warning: Microsoft Defender currently blocks desktop control.** In our test on a fresh Windows 11 (27 November 2026 definitions), Defender blocked the helper that handles windows, mouse, keyboard and screenshots, reporting `HackTool:PowerShell/EmpireGetScreenshot.C`. Its screenshot code resembles a known attack tool's. The agent's own browser worked. Please keep Defender on. We are working on a fix.
+> Windows is newer than Linux: tested on Windows 11 with Microsoft Defender's real-time protection on (29 November 2026).
 
 You need Windows 10 or 11 (x64), Node 20+, Git, and Chrome or Edge. Tests so far ran on Windows 11 only. There is no Windows download yet, so one script builds and installs it, without administrator rights. In PowerShell:
 
@@ -128,7 +128,7 @@ See [platforms](docs/platforms.md) for detail.
 | Platform | Status |
 |---|---|
 | Linux x86_64 (X11, Wayland through XWayland) | Supported |
-| Windows 10/11 | Experimental, build from source ([steps](#quick-start-windows-experimental)): the agent's browser works; **Microsoft Defender currently blocks desktop control** |
+| Windows 10/11 | Experimental, build from source ([steps](#quick-start-windows-experimental)): desktop, browser, cards, tray and shared host pass their checks on Windows 11 with Defender on |
 | macOS | Not started |
 
 ## More

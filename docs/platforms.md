@@ -8,7 +8,7 @@
 | Linux x86_64 | Wayland with XWayland | Supported for XWayland windows (most apps). Native Wayland windows cannot be listed or driven. |
 | Linux x86_64 | Native Wayland only | Experimental: `OSSEO_WAYLAND_PORTAL=1` sends input and screenshots through the desktop portal after one consent; not yet tested on a real Wayland login. Alternative: `execution.placement: "background"` (a separate X display). |
 | Linux | No display | Tools that need no screen: files, shell, the agent's headless browser, tasks, workflows. |
-| Windows 10/11 | Desktop | **Experimental.** Microsoft Defender currently blocks desktop control (see below). The agent's own browser works. With the helper running, the desktop checks pass on a Windows test machine. Cards are off unless turned on (`install-from-source.ps1` turns them on). |
+| Windows 10/11 | Desktop | **Experimental.** Windows, input, screenshots, clipboard, UI Automation, screen text (Windows OCR), cards, tray, Stop shortcut and the shared host pass their checks on Windows 11 with Defender on. Cards are off unless turned on (`install-from-source.ps1` turns them on). |
 | macOS | | Not started. Desktop tools answer `unsupported_platform`. |
 
 ## Linux packages
@@ -20,14 +20,12 @@
 
 ## Windows and Microsoft Defender
 
-Windows, mouse, keyboard, screenshots, clipboard and window reading all go through one PowerShell helper,
-`windows-helper.ps1`. On a fresh Windows 11 with Defender definitions of 27 November 2026, Defender's script scan
-refused it as `HackTool:PowerShell/EmpireGetScreenshot.C`: the screenshot code resembles a module of the Empire
-attack toolkit. While it is blocked, none of the desktop tools work. The agent's own browser does. (Osseo's file and shell tools are only in the full tool profile.)
-`osseo doctor` and `osseo setup guide` say so (`helper_blocked_by_antivirus`).
-
-On GitHub's Windows runner, where Defender's real-time protection is off, the desktop checks pass (29 November 2026): the server drives a real window with and without the cards, reads text with Windows OCR, picks a file in the Open dialog, shares one host and panel between two sessions and pauses itself on repeated no-effect clicks. That shows the code works; it says nothing about antivirus on your machine. Keep your antivirus on and do
-not add an exclusion for Osseo: a tool that reads the screen and sends input should stay open to inspection.
+On 28 November 2026 Defender's script scan refused Osseo's PowerShell helper (`HackTool:PowerShell/EmpireGetScreenshot.C`),
+so no desktop tool worked. Since then window listing, screen capture, input and the clipboard run inside Osseo's own
+Node process through [koffi](https://koffi.dev) (Windows' own functions, called directly), and the PowerShell helper
+only reads controls (UI Automation), reads screen text and converts pictures. On Windows 11 with real-time protection
+on (29 November 2026) the desktop check passed 32/32, the live check 50/50 with cards and 53/53 through the shared
+host, and Defender recorded no detection. Keep your antivirus on and do not add an exclusion for Osseo.
 
 ## Windows card buttons
 
