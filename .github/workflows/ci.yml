@@ -60,6 +60,28 @@ jobs:
       - run: npm run test:windows
       - run: node scripts/windows-smoke.mjs
 
+  # The Windows desktop checks on a hosted runner. They show whether the desktop code works; they say nothing about
+  # antivirus on a person's machine (the step below prints how the runner is protected). Informational for now.
+  windows-desktop:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: How this runner is protected
+        shell: powershell
+        run: Get-MpComputerStatus | Format-List AntivirusEnabled,RealTimeProtectionEnabled,IoavProtectionEnabled,AntivirusSignatureLastUpdated
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/windows-desktop-smoke.mjs
+      - run: node scripts/windows-browser-check.mjs
+        if: always()
+      - run: node scripts/windows-see-check.mjs
+        if: always()
+
   benchmark-suite:
     runs-on: ubuntu-latest
     steps:
