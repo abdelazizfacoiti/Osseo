@@ -108,7 +108,7 @@ import {
   shouldUseWaylandPortal
 } from "@osseo/os-linux";
 import { OVERLAY_FRAME_THICKNESS } from "./frame-trim.js";
-import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, type OcrReply } from "@osseo/os-windows";
+import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, openAndRaise, type OcrReply } from "@osseo/os-windows";
 import { createOverlayRenderer, sweepOrphanedOverlayRenderers, VisualSurfaceCoordinator, WindowsOverlayRenderer, windowsOverlayEnabled, type OverlayRenderer } from "@osseo/app-overlay";
 import type { OsseoMcpContext, LinuxAutomation } from "./context.js";
 import { createDesktopTools } from "./tools/desktop.js";
@@ -500,7 +500,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     : undefined;
   const linux: LinuxAutomation = windowsHelper !== undefined
     // xdg-open does not exist on Windows: the default browser opens through the shell's own handler.
-    ? { ...baseLinux, ...createWindowsDesktop(windowsHelper), openUrl: (input) => openWindowsUrl(input), analyzeImage: (input) => analyzeWindowsImage(windowsHelper, input) }
+    ? windowsAutomation(baseLinux, windowsHelper)
     : waylandPortal === undefined ? baseLinux : { ...baseLinux, ...createPortalDesktop(waylandPortal) };
   const serverModulePath = fileURLToPath(import.meta.url);
   const runtime = {
@@ -723,6 +723,18 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     server,
     context,
     closeResources
+  };
+}
+
+/** The shared tools with the desktop parts replaced by the Windows helper. */
+function windowsAutomation(base: LinuxAutomation, helper: WindowsHelperProcess): LinuxAutomation {
+  const desktop = createWindowsDesktop(helper);
+  return {
+    ...base,
+    ...desktop,
+    openUrl: (input) => openWindowsUrl(input),
+    openApp: (input) => openAndRaise(desktop, input.appName, () => base.openApp(input)),
+    analyzeImage: (input) => analyzeWindowsImage(helper, input)
   };
 }
 
