@@ -77,7 +77,7 @@ const sameRect = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && 
 const rectText = (r) => `${r.x},${r.y},${r.width}x${r.height}`;
 
 async function titled(title) {
-  const listed = await desktop.listWindows({ limit: 200, includeTitles: true });
+  const listed = await desktop.listWindows({ limit: 200, includeTitles: true, includeOsseoCards: true });
   return listed.windows.filter((window) => window.title === title);
 }
 

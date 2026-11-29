@@ -54,7 +54,7 @@ $script:TimelinePrefix = 'osseo-timeline-'
 $script:Commands = @('hello', 'capabilities', 'show', 'update', 'dismiss', 'clear', 'emergency_hide', 'state', 'events', 'close')
 $script:Placements = @('top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right')
 $script:Limitations = @(
-  'The edge frame and the click ring are drawn; pointers, highlights and pills are not.',
+  'The edge frame, click ring, highlight and tooltip are drawn; pointers and pills are not.',
   'Cards are placed on the primary display only.',
   'Buttons act only on a real mouse press. Keyboard, touch, UI Automation and injected input are refused.',
   'Cards without buttons pass clicks through.',
@@ -340,7 +340,7 @@ function Invoke-OvShowOrUpdate([string]$id, [string]$command, $payload) {
   }
   $type = Get-OvStr $payload 'type'
   if ($null -eq $type) { $type = 'widget' }
-  if ($type -ceq 'frame' -or $type -ceq 'target_ring') {
+  if ($type -ceq 'frame' -or $type -ceq 'target_ring' -or $type -ceq 'highlight' -or $type -ceq 'tooltip') {
     Invoke-OvShowMark $id $command $overlayId $type $body
     return
   }
@@ -721,12 +721,79 @@ function Get-OvMarkTarget($target) {
   return $null
 }
 
+# The target as a box in screen pixels; a bare point becomes a small box around it.
+function Get-OvMarkBox($target) {
+  $bounds = Get-OvDict $target 'bounds'
+  if ($null -ne $bounds) {
+    $w = Get-OvDbl $bounds 'width'
+    $h = Get-OvDbl $bounds 'height'
+    $x = Get-OvDbl $bounds 'x'
+    $y = Get-OvDbl $bounds 'y'
+    if ($null -ne $w -and $null -ne $h -and $null -ne $x -and $null -ne $y) { return @{ x = $x; y = $y; w = $w; h = $h } }
+  }
+  $at = Get-OvMarkTarget $target
+  if ($null -eq $at) { return $null }
+  return @{ x = $at.x - 20; y = $at.y - 20; w = 40.0; h = 40.0 }
+}
+
+# Screen pixels per WPF unit, for a display that is not at 100 percent.
+function Get-OvMarkScale($window) {
+  $scale = Get-OvDeviceScale $window
+  if ($null -eq $scale -or $scale -le 0) { return 1.0 }
+  return $scale
+}
+
+function New-OvHighlight($box, $brush) {
+  $border = New-Object System.Windows.Controls.Border
+  $border.BorderBrush = $brush
+  $border.BorderThickness = New-OvThickness 3 3 3 3
+  $border.CornerRadius = New-Object System.Windows.CornerRadius -ArgumentList @([double]6)
+  $window = New-OvMarkWindow (-32000) (-32000) 10 10 $border $null
+  $scale = Get-OvMarkScale $window
+  $pad = 5.0
+  $window.Width = $box.w / $scale + 2 * $pad
+  $window.Height = $box.h / $scale + 2 * $pad
+  $window.Left = $box.x / $scale - $pad
+  $window.Top = $box.y / $scale - $pad
+  return $window
+}
+
+# A short label beside the box: below it, or above when there is no room below.
+function New-OvTooltip($box, [string]$label, [string]$text, $brush) {
+  $stack = New-Object System.Windows.Controls.StackPanel
+  if ($label.Length -gt 0) { [void]$stack.Children.Add((New-OvText $label 13 $true $script:Ink)) }
+  if ($text.Length -gt 0) { [void]$stack.Children.Add((New-OvText $text 13 $false $script:Ink)) }
+  $border = New-Object System.Windows.Controls.Border
+  $border.Background = $script:CardFill
+  $border.BorderBrush = $brush
+  $border.BorderThickness = New-OvThickness 2 2 2 2
+  $border.CornerRadius = New-Object System.Windows.CornerRadius -ArgumentList @([double]10)
+  $border.Padding = New-OvThickness 10 8 10 8
+  $border.MaxWidth = 300
+  $border.Child = $stack
+  $border.Measure((New-Object System.Windows.Size -ArgumentList @([double]300, [double]::PositiveInfinity)))
+  $width = [Math]::Ceiling($border.DesiredSize.Width)
+  $height = [Math]::Ceiling($border.DesiredSize.Height)
+  $window = New-OvMarkWindow (-32000) (-32000) $width $height $border $null
+  $scale = Get-OvMarkScale $window
+  $screenW = [System.Windows.SystemParameters]::PrimaryScreenWidth
+  $screenH = [System.Windows.SystemParameters]::PrimaryScreenHeight
+  $left = [Math]::Max(8.0, [Math]::Min($box.x / $scale, $screenW - $width - 8))
+  $top = ($box.y + $box.h) / $scale + 10
+  if ($top + $height -gt $screenH - 8) { $top = [Math]::Max(8.0, $box.y / $scale - $height - 10) }
+  $window.Left = $left
+  $window.Top = $top
+  return $window
+}
+
 function Invoke-OvShowMark([string]$id, [string]$command, [string]$overlayId, [string]$type, $body) {
   $brush = Get-OvMarkBrush (Get-OvDict $body 'style')
   $windows = New-Object System.Collections.ArrayList
   $at = $null
-  if ($type -ceq 'target_ring') {
+  $box = $null
+  if ($type -ceq 'target_ring' -or $type -ceq 'highlight' -or $type -ceq 'tooltip') {
     $at = Get-OvMarkTarget (Get-OvDict $body 'target')
+    $box = Get-OvMarkBox (Get-OvDict $body 'target')
     if ($null -eq $at) {
       Send-OvReply $id $false $null 'overlay_target_missing'
       return
@@ -742,6 +809,10 @@ function Invoke-OvShowMark([string]$id, [string]$command, [string]$overlayId, [s
     [void]$windows.Add((New-OvMarkWindow 0 ($h - $t) $w $t $null $brush))
     [void]$windows.Add((New-OvMarkWindow 0 $t $t ($h - 2 * $t) $null $brush))
     [void]$windows.Add((New-OvMarkWindow ($w - $t) $t $t ($h - 2 * $t) $null $brush))
+  } elseif ($type -ceq 'highlight') {
+    [void]$windows.Add((New-OvHighlight $box $brush))
+  } elseif ($type -ceq 'tooltip') {
+    [void]$windows.Add((New-OvTooltip $box (Get-OvClip (Get-OvStr $body 'label') 60) (Get-OvClip (Get-OvStr $body 'text') 300) $brush))
   } else {
     $size = 56.0
     $ellipse = New-Object System.Windows.Shapes.Ellipse

@@ -174,3 +174,37 @@ describe("Windows desktop adapter", () => {
     expect(await desktop.readTextAtPoint({ pid: 10, x: 1, y: 1 })).toMatchObject({ supported: false, found: false });
   });
 });
+
+describe("Osseo's own cards and the person's click", () => {
+  const windows = [
+    { hwnd: "1", title: "Osseo overlay", pid: 5, process: "powershell", x: 0, y: 0, width: 10, height: 10 },
+    { hwnd: "2", title: "Osseo overlay", pid: 6, process: "notepad", x: 0, y: 0, width: 10, height: 10 },
+    { hwnd: "3", title: "Report", pid: 7, process: "powershell", x: 0, y: 0, width: 10, height: 10 }
+  ];
+  const adapter = (reply: (method: string) => unknown) => createWindowsDesktop({ request: async <T>(method: string) => reply(method) as T, close: () => undefined }, { sleep: async () => undefined });
+
+  it("leaves its own cards out of the window list unless a card check asks for them", async () => {
+    const desktop = adapter(() => ({ windows, truncated: false }));
+    const listed = await desktop.listWindows({ includeTitles: true });
+    const ids = listed.windows.map((window) => window.windowId);
+    expect(ids).toContain("3");
+    expect(ids).toContain("2");
+    expect(ids).not.toContain("1");
+    expect((await desktop.listWindows({ includeOsseoCards: true })).windows).toHaveLength(3);
+  });
+
+  it("reports a new press inside a region, not a button already held or a press elsewhere", async () => {
+    const states = [{ x: 5, y: 5, down: true }, { x: 5, y: 5, down: false }, { x: 500, y: 5, down: true }, { x: 5, y: 5, down: false }, { x: 12, y: 8, down: true }];
+    const desktop = adapter(() => states.shift());
+    expect(await desktop.waitForPointerPress({ regions: [{ x: 10, y: 0, width: 20, height: 20 }], timeoutMs: 5_000 })).toEqual({ pressed: true, index: 0, x: 12, y: 8 });
+    expect(states).toHaveLength(0);
+  });
+
+  it("stops when cancelled and says so when the pointer cannot be read", async () => {
+    const cancel = new AbortController();
+    cancel.abort();
+    expect(await adapter(() => ({})).waitForPointerPress({ regions: [], timeoutMs: 100, signal: cancel.signal })).toEqual({ pressed: false, reason: "aborted" });
+    const broken = createWindowsDesktop({ request: async () => { throw new Error("gone"); }, close: () => undefined });
+    expect(await broken.waitForPointerPress({ regions: [], timeoutMs: 100 })).toMatchObject({ pressed: false, reason: "unavailable" });
+  });
+});

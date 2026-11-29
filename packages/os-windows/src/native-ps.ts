@@ -63,6 +63,8 @@ function Initialize-AhNative {
   Add-AhPinvoke 'GetWindowRect' 'user32.dll' 'GetWindowRect' ([bool]) ([type[]]@([IntPtr], $rectType.MakeByRefType()))
   Add-AhPinvoke 'AttachThreadInput' 'user32.dll' 'AttachThreadInput' ([bool]) ([type[]]@([uint32], [uint32], [bool]))
   Add-AhPinvoke 'SetCursorPos' 'user32.dll' 'SetCursorPos' ([bool]) ([type[]]@([int], [int]))
+  Add-AhPinvoke 'GetCursorPos' 'user32.dll' 'GetCursorPos' ([bool]) ([type[]]@($pointType.MakeByRefType()))
+  Add-AhPinvoke 'GetAsyncKeyState' 'user32.dll' 'GetAsyncKeyState' ([int16]) ([type[]]@([int]))
   Add-AhPinvoke 'keybd_event' 'user32.dll' 'keybd_event' ([void]) ([type[]]@([byte], [byte], [uint32], [IntPtr]))
   Add-AhPinvoke 'mouse_event' 'user32.dll' 'mouse_event' ([void]) ([type[]]@([uint32], [int], [int], [uint32], [IntPtr]))
   Add-AhPinvoke 'MapVirtualKeyW' 'user32.dll' 'MapVirtualKeyW' ([uint32]) ([type[]]@([uint32], [uint32]))

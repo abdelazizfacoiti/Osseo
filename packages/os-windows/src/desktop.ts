@@ -244,6 +244,15 @@ function failure(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export type PointerWaitResult =
+  | { pressed: true; index: number; x: number; y: number }
+  | { pressed: false; reason: "timeout" | "aborted" | "unavailable"; detail?: string };
+
+/** A card, edge strip or ring drawn by Osseo's overlay process: its fixed title, owned by PowerShell. */
+function isOsseoCard(window: HelperWindow): boolean {
+  return window.title === "Osseo overlay" && /powershell/i.test(contextOf(window)?.appName ?? "");
+}
+
 /**
  * The Windows desktop adapter: the same contract as the Linux one, backed by the PowerShell helper.
  * Accessibility goes through the helper's uia.* methods (Windows UI Automation) with the same result
@@ -348,11 +357,39 @@ export function createWindowsDesktop(helper: HelperTransport, options: WindowsDe
       }, (reason) => ({ supported: false, backend: BACKEND, reason }));
     },
 
-    async listWindows(input: { limit?: number; includeTitles?: boolean }): Promise<WindowListResult> {
+    /**
+     * Resolves when the person presses the left button inside one of the regions. It only reads the pointer: the
+     * press still goes to whatever is under it.
+     */
+    async waitForPointerPress(input: { regions: DesktopWindowBounds[]; timeoutMs: number; signal?: AbortSignal }): Promise<PointerWaitResult> {
+      const deadline = Date.now() + Math.max(1, Math.floor(input.timeoutMs));
+      // A button already held down when the wait starts is not a new press.
+      let wasDown = true;
+      for (;;) {
+        if (input.signal?.aborted === true) return { pressed: false, reason: "aborted" };
+        if (Date.now() >= deadline) return { pressed: false, reason: "timeout" };
+        let state: { x: number; y: number; down: boolean };
+        try {
+          state = await helper.request<{ x: number; y: number; down: boolean }>("pointer.state");
+        } catch (error) {
+          return { pressed: false, reason: "unavailable", detail: failure(error) };
+        }
+        if (state.down && !wasDown) {
+          const index = input.regions.findIndex((r) => state.x >= r.x && state.x < r.x + r.width && state.y >= r.y && state.y < r.y + r.height);
+          if (index >= 0) return { pressed: true, index, x: state.x, y: state.y };
+        }
+        wasDown = state.down;
+        await sleep(40);
+      }
+    },
+
+    async listWindows(input: { limit?: number; includeTitles?: boolean; includeOsseoCards?: boolean }): Promise<WindowListResult> {
       return guarded<WindowListResult>(async () => {
         const limit = input.limit ?? 50;
         const listed = await helper.request<{ windows: HelperWindow[]; truncated: boolean }>("windows.list", { limit });
-        const windows: DesktopWindowSummary[] = listed.windows.map((window) => {
+        // Osseo's own cards are not for the agent to see or target. The card checks ask for them.
+        const others = input.includeOsseoCards === true ? listed.windows : listed.windows.filter((window) => !isOsseoCard(window));
+        const windows: DesktopWindowSummary[] = others.map((window) => {
           const context = contextOf(window)!;
           return {
             windowId: window.hwnd,

@@ -349,6 +349,14 @@ function ConvertTo-JpegResult($p) {
   return [ordered]@{ width = $w; height = $h }
 }
 
+# Where the pointer is and whether the left button is down. Reads only; guide mode uses it to notice the person's click.
+function Get-PointerResult {
+  $point = New-Object AhNative.POINT
+  if (-not [AhNative.Native]::GetCursorPos([ref]$point)) { Throw-HelperError 'pointer_unavailable' 'Windows did not report the pointer position.' }
+  $down = (([int][AhNative.Native]::GetAsyncKeyState(0x01)) -band 0x8000) -ne 0
+  return [ordered]@{ x = $point.X; y = $point.Y; down = $down }
+}
+
 function Get-IdleResult {
   $info = New-Object AhNative.LASTINPUTINFO
   $info.cbSize = [uint32]8
@@ -375,6 +383,7 @@ function Invoke-HelperMethod([string]$method, $p) {
     'clipboard.get' { return Get-ClipboardResult }
     'clipboard.set' { return Set-ClipboardResult (Get-StrParam $p 'text' '') }
     'idle' { return Get-IdleResult }
+    'pointer.state' { return Get-PointerResult }
     default { Throw-HelperError 'unknown_method' ('Unknown method ' + $method) }
   }
 }
