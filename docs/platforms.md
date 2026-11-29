@@ -26,7 +26,7 @@ refused it as `HackTool:PowerShell/EmpireGetScreenshot.C`: the screenshot code r
 attack toolkit. While it is blocked, none of the desktop tools work. The agent's own browser does. (Osseo's file and shell tools are only in the full tool profile.)
 `osseo doctor` and `osseo setup guide` say so (`helper_blocked_by_antivirus`).
 
-On GitHub's Windows runner, where Defender's real-time protection is off, the desktop checks pass (29 November 2026): the server drives a real window with and without the cards, reads text with Windows OCR, picks a file in the Open dialog and pauses itself on repeated no-effect clicks. That shows the code works; it says nothing about antivirus on your machine. Keep your antivirus on and do
+On GitHub's Windows runner, where Defender's real-time protection is off, the desktop checks pass (29 November 2026): the server drives a real window with and without the cards, reads text with Windows OCR, picks a file in the Open dialog, shares one host and panel between two sessions and pauses itself on repeated no-effect clicks. That shows the code works; it says nothing about antivirus on your machine. Keep your antivirus on and do
 not add an exclusion for Osseo: a tool that reads the screen and sends input should stay open to inspection.
 
 ## Windows card buttons
@@ -38,7 +38,7 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 
 ## Known limits
 
-- On Windows each agent session runs its own server and side panel; on Linux sessions share one.
+- On Windows there is no tray icon, viewer window, background placement or Stop keyboard shortcut yet.
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:
   it works, but it is slower and less exact than numbered controls.
 - Password, one-time-code and card fields are never typed into, on any platform.

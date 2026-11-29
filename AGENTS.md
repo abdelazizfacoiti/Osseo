@@ -29,7 +29,8 @@ GUI clicking/typing is fallback only. Use guide mode for unsupported or sensitiv
 Windows counterpart of `check:live`, also with `--cards`) runs in the `windows-desktop` CI job and passes 44/44 and
 47/47. That runner has Defender real-time protection off. On a normal Windows 11, Defender blocks
 `windows-helper.ps1`; do not disguise the script, add exclusions or turn protection off to get around it. Still
-missing against Linux: the shared host (one panel for several sessions), tray, viewer, background placement.
+missing against Linux: tray, viewer, background placement, Stop shortcut. The shared host works on Windows over a
+named pipe with a mutual proof (`packages/core/src/host-channel.ts`); the live check's `--host` run covers it.
 
 ## Architecture rules
 

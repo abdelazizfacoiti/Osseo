@@ -84,7 +84,7 @@ osseo integrations claude add --apply   # or: codex, cursor, opencode, copilot, 
 
 A real mouse click on a card's **Stop** button is not yet confirmed on Windows, so keep `osseo agent stop` ready (`osseo agent resume --stop` lets the agent continue). `osseo doctor` shows whether desktop control starts. Connecting a client from an installed Windows build is still being tested, so please [report](https://github.com/abdelazizfacoiti/Osseo/issues) what fails.
 
-Not on Windows yet: several agent sessions do not share one side panel. See [platforms](docs/platforms.md).
+Not on Windows yet: a tray icon, background placement and a Stop keyboard shortcut. See [platforms](docs/platforms.md).
 
 ## What you see
 
