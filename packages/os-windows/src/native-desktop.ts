@@ -401,6 +401,14 @@ export function createWindowsTransport(helper: HelperTransport, options: { platf
         api.SetForegroundWindow(hwnd);
         if (attached) api.AttachThreadInput(thisThread, foregroundThread, false);
         await sleep(80);
+        if (Number(api.GetForegroundWindow()) !== hwnd) {
+          // Windows lets a program take the foreground only right after it sent input. A lone Alt tap counts and does
+          // nothing else on its own; then try once more.
+          key(api, 0x12, false);
+          key(api, 0x12, true);
+          api.SetForegroundWindow(hwnd);
+          await sleep(80);
+        }
         return { focused: Number(api.GetForegroundWindow()) === hwnd, previous, window: windowRecord(api, hwnd) };
       }
       case "screenshot":
