@@ -27,7 +27,7 @@ interface Api {
   StartupInfo: unknown;
   CreateDesktopW: Fn; CloseDesktop: Fn; EnumDesktopWindows: Fn; CreateProcessW: Fn; CloseHandle: Fn;
   IsWindowVisible: Fn; IsWindow: Fn; GetWindowRect: Fn; GetWindowTextLengthW: Fn; GetWindowTextW: Fn; GetClassNameW: Fn;
-  GetWindowThreadProcessId: Fn; ChildWindowFromPointEx: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
+  GetWindowThreadProcessId: Fn; ChildWindowFromPointEx: Fn; EnumChildWindows: Fn; GetAncestor: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
   GetDC: Fn; ReleaseDC: Fn; PrintWindow: Fn; CreateCompatibleDC: Fn; CreateCompatibleBitmap: Fn; SelectObject: Fn;
   GetDIBits: Fn; DeleteObject: Fn; DeleteDC: Fn; GetSystemMetrics: Fn;
 }
@@ -64,6 +64,8 @@ function load(): Api {
     GetWindowTextW: u.func("int __stdcall GetWindowTextW(intptr hwnd, void *text, int count)"),
     GetClassNameW: u.func("int __stdcall GetClassNameW(intptr hwnd, void *text, int count)"),
     GetWindowThreadProcessId: u.func("uint32 __stdcall GetWindowThreadProcessId(intptr hwnd, _Out_ uint32 *pid)"),
+    EnumChildWindows: u.func("bool __stdcall EnumChildWindows(intptr parent, HdEnumProc *cb, intptr lparam)"),
+    GetAncestor: u.func("intptr __stdcall GetAncestor(intptr hwnd, uint32 flags)"),
     ChildWindowFromPointEx: u.func("intptr __stdcall ChildWindowFromPointEx(intptr parent, HD_POINT point, uint32 flags)"),
     GetGUIThreadInfo: u.func("bool __stdcall GetGUIThreadInfo(uint32 thread, _Inout_ HD_GUITHREADINFO *info)"),
     PostMessageW: u.func("bool __stdcall PostMessageW(intptr hwnd, uint32 msg, uintptr w, intptr l)"),
@@ -108,6 +110,8 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
   if (desktop === 0) throw new HelperError("background_desktop_unavailable", "Windows did not create the hidden desktop for background placement.");
   let active = 0;
   let pastePending: string | undefined;
+  let lastClicked = 0;
+  const isInside = (child: number, top: number): boolean => Number(api.GetAncestor(child, 2)) === top || child === top;
 
   const text = (hwnd: number): string => {
     const length = Number(api.GetWindowTextLengthW(hwnd));
@@ -173,8 +177,15 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
     const top = activeWindow();
     if (top === 0) return fail("background_no_window", "No hidden window is open; open an app first.");
     const info = { cbSize: 72, flags: 0, hwndActive: 0, hwndFocus: 0, hwndCapture: 0, hwndMenuOwner: 0, hwndMoveSize: 0, hwndCaret: 0, rcCaret: { left: 0, top: 0, right: 0, bottom: 0 } };
-    if (api.GetGUIThreadInfo(threadOf(top), info) === true && info.hwndFocus !== 0) return Number(info.hwndFocus);
-    return top;
+    if (api.GetGUIThreadInfo(threadOf(top), info) === true && info.hwndFocus !== 0 && info.hwndFocus !== top) return Number(info.hwndFocus);
+    // Windows often reports no focus inside a hidden window: the last control the agent clicked, else its first text box.
+    if (lastClicked !== 0 && api.IsWindow(lastClicked) === true && isInside(lastClicked, top)) return lastClicked;
+    let box = 0;
+    api.EnumChildWindows(top, (child: number) => {
+      if (/edit|text|document/i.test(className(child)) && api.IsWindowVisible(child) === true) { box = Number(child); return false; }
+      return true;
+    }, 0);
+    return box !== 0 ? box : top;
   };
 
   const capture = (hwnd: number): { pixels: Buffer; width: number; height: number; x: number; y: number } => {
@@ -269,6 +280,7 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
       case "input.click": {
         const x = num(p, "x", 0); const y = num(p, "y", 0);
         const { hwnd, cx, cy } = targetAt(x, y);
+        lastClicked = hwnd;
         const [down, up, held] = MOUSE[String(p.button ?? "left")] ?? MOUSE.left!;
         const count = Math.max(1, Math.min(3, num(p, "count", 1)));
         api.PostMessageW(hwnd, 0x0200, 0, lparam(cx, cy));
