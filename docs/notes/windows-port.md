@@ -31,6 +31,9 @@ check passed. A handler now gets the hook's table and the event function as capt
 `LLMHF_INJECTED` (flags 1): the SPICE agent (`vdagent`) resends the pointer with software input. The guard refused
 them, correctly. Stop the `spice-agent` service in a test VM to send the pointer through the virtual tablet.
 
+**Real click (2026-11-30):** with the VM's SPICE agent disabled, a person's mouse click on Stop was accepted and the
+agent's own click refused (`windows-overlay-smoke.mjs` 10/10).
+
 **Native desktop (2026-11-29):** `native-desktop.ts` answers windows, capture (GDI BitBlt without CAPTUREBLT, so
 layered cards stay out as with CopyFromScreen), input, clipboard, pointer and idle through koffi; the helper keeps
 UI Automation, OCR and `image.jpeg`. Checked with Defender on: no detections.
