@@ -139,9 +139,15 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
     const r = rect(hwnd);
     return { hwnd: String(hwnd), title: text(hwnd), pid: pidOf(hwnd), process: "", x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, minimized: false };
   };
+  const seen = new Set<number>();
   const activeWindow = (): number => {
-    if (active !== 0 && api.IsWindow(active) === true && api.IsWindowVisible(active) === true) return active;
-    active = windows()[0] ?? 0;
+    const list = windows();
+    // A window that just opened is in front, as a new window is on a real screen.
+    const fresh = list.find((hwnd) => !seen.has(hwnd));
+    for (const hwnd of list) seen.add(hwnd);
+    if (fresh !== undefined) active = fresh;
+    if (active !== 0 && list.includes(active)) return active;
+    active = list[0] ?? 0;
     return active;
   };
   const owns = (hwnd: number): boolean => windows().includes(hwnd);
@@ -216,6 +222,8 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
         const hwnd = Number(p.hwnd);
         if (!owns(hwnd)) fail("window_gone", "That window is not on the background desktop.");
         const previous = record(activeWindow());
+        // An explicit focus wins over "the newest window is in front".
+        for (const other of windows()) seen.add(other);
         active = hwnd;
         return { focused: true, previous, window: record(hwnd) };
       }
@@ -326,7 +334,8 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
         return { length: pastePending.length };
       }
       case "clipboard.get": return { text: pastePending ?? null };
-      case "idle": return { idleMs: 0 };
+      // The person cannot use the hidden desktop, so the agent never has to wait for them there.
+      case "idle": return { idleMs: 2 ** 31 };
       case "pointer.state": return { x: 0, y: 0, down: false };
       default:
         if (method.startsWith("uia.")) return fail("background_accessibility_unavailable", "Reading controls is not available on the background desktop; use see, which reads text from the picture.");

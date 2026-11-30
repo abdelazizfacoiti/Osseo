@@ -480,7 +480,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       setClipboard: (input) => setLinuxClipboard(input.text, desktopContext),
       getClipboard: () => getLinuxClipboard(desktopContext),
       // In a nested display nobody is competing for the cursor, so there is nothing to yield to.
-      ...(config.execution?.yieldToUser === false || backgroundDisplay !== undefined ? {} : { userIdleMs: () => readUserIdleMs() }),
+      ...(config.execution?.yieldToUser === false || backgroundDisplay !== undefined || hiddenDesktop !== undefined ? {} : { userIdleMs: () => readUserIdleMs() }),
       browser: getBrowserSession(config.osseoDir, backgroundDisplay?.env, hiddenDesktop === undefined ? undefined : (executable, args) => hiddenDesktop!.launch(launchCommand(executable, args))),
       focusWindow: (input) => focusLinuxWindow(input, desktopContext),
       hotkey: (input) => sendLinuxHotkey(input, desktopContext),
