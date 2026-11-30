@@ -180,12 +180,17 @@ export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesk
     if (api.GetGUIThreadInfo(threadOf(top), info) === true && info.hwndFocus !== 0 && info.hwndFocus !== top) return Number(info.hwndFocus);
     // Windows often reports no focus inside a hidden window: the last control the agent clicked, else its first text box.
     if (lastClicked !== 0 && api.IsWindow(lastClicked) === true && isInside(lastClicked, top)) return lastClicked;
-    let box = 0;
+    // A real edit control first (Edit, RichEdit...); a container named "...TextBox" only holds one.
+    let edit = 0;
+    let other = 0;
     api.EnumChildWindows(top, (child: number) => {
-      if (/edit|text|document/i.test(className(child)) && api.IsWindowVisible(child) === true) { box = Number(child); return false; }
-      return true;
+      if (api.IsWindowVisible(child) !== true) return true;
+      const name = className(child);
+      if (edit === 0 && /^(edit|richedit)/i.test(name)) edit = Number(child);
+      else if (other === 0 && /document|textarea/i.test(name)) other = Number(child);
+      return edit === 0;
     }, 0);
-    return box !== 0 ? box : top;
+    return edit !== 0 ? edit : other !== 0 ? other : top;
   };
 
   const capture = (hwnd: number): { pixels: Buffer; width: number; height: number; x: number; y: number } => {
