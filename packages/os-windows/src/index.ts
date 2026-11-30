@@ -7,3 +7,4 @@ export * from "./native-desktop.js";
 export * from "./raise-opened.js";
 export * from "./open-url.js";
 export * from "./native-ps.js";
+export * from "./hidden-desktop.js";

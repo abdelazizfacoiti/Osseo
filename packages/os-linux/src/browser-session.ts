@@ -241,7 +241,12 @@ export class BrowserSession implements BrowserAutomation {
   #sharedBrowser = false;
   readonly #platform: NodeJS.Platform;
 
-  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform }) {
+  /** Starts a visible browser somewhere other than this process's own screen (Windows background placement). */
+  readonly #launch: ((executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }) | undefined;
+  #launchedPid: number | undefined;
+
+  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string } }) {
+    this.#launch = options.launch;
     this.#platform = options.platform ?? process.platform;
     this.#osseoDir = options.osseoDir;
     this.#env = options.env ?? process.env;
@@ -257,11 +262,13 @@ export class BrowserSession implements BrowserAutomation {
     const attached = await this.#attachToRunning(profile);
     if (attached) return { ok: true };
     await rm(path.join(profile, "DevToolsActivePort"), { force: true });
-    const child = spawn(this.#executable, [
+    const chromeArgs = [
       "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
       "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking",
       ...(headless ? ["--headless=new", "--disable-gpu"] : []), "about:blank"
-    ], chromeSpawnOptions(headless, this.#env));
+    ];
+    if (this.#launch !== undefined && !headless) return await this.#connectLaunched(profile, chromeArgs);
+    const child = spawn(this.#executable, chromeArgs, chromeSpawnOptions(headless, this.#env));
     let exitNote: string | undefined;
     child.on("exit", (code, signal) => {
       exitNote = `exit code ${code ?? "none"}${signal === null ? "" : `, signal ${signal}`}`;
@@ -343,7 +350,47 @@ export class BrowserSession implements BrowserAutomation {
     this.#targetId = undefined;
   }
 
+  /** A browser started by the launch hook: no child process object, so it is found by its DevTools file and pid. */
+  async #connectLaunched(profile: string, args: string[]): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const launched = this.#launch!(this.#executable!, args);
+    if (!launched.ok) return launched;
+    this.#launchedPid = launched.pid;
+    this.#headless = false;
+    this.#sharedBrowser = false;
+    let wsUrl: string | undefined;
+    for (let attempt = 0; attempt < 60 && wsUrl === undefined; attempt += 1) {
+      await sleep(250);
+      try {
+        const [port, pathname] = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n");
+        if (port !== undefined && pathname !== undefined && /^\d+$/.test(port)) wsUrl = `ws://127.0.0.1:${port}${pathname}`;
+      } catch { /* Not written yet. */ }
+    }
+    if (wsUrl === undefined) { await this.#killChild(); return { ok: false, reason: "The browser did not expose a DevTools endpoint in time." }; }
+    try {
+      const connection = await CdpConnection.connect(wsUrl);
+      connection.onClose(() => { if (this.#connection === connection) { this.#connection = undefined; this.#sessionId = undefined; } });
+      this.#connection = connection;
+      const targets = (await connection.send("Target.getTargets")).targetInfos as Array<{ targetId: string; type: string }>;
+      const page = targets.find((target) => target.type === "page");
+      await this.#attach(page?.targetId ?? String((await connection.send("Target.createTarget", { url: "about:blank" })).targetId));
+      return { ok: true };
+    } catch (error) {
+      await this.#killChild();
+      return { ok: false, reason: error instanceof Error ? error.message : "Could not connect to the browser." };
+    }
+  }
+
   #killChild(): Promise<void> {
+    const launched = this.#launchedPid;
+    this.#launchedPid = undefined;
+    if (launched !== undefined) {
+      this.#reset();
+      return new Promise((resolve) => {
+        const killer = spawn("taskkill", ["/pid", String(launched), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        killer.once("exit", () => resolve());
+        killer.once("error", () => resolve());
+      });
+    }
     const child = this.#child;
     this.#child = undefined;
     this.#reset();
@@ -480,7 +527,7 @@ export class BrowserSession implements BrowserAutomation {
     // Asked over DevTools, so it is also right for a browser this session attached to but did not start.
     const info = await this.#connection.send("SystemInfo.getProcessInfo", {}, undefined, 3_000).catch(() => undefined);
     const processes = (info?.processInfo ?? []) as Array<{ type?: string; id?: number }>;
-    return processes.find((entry) => entry.type === "browser")?.id ?? this.#child?.pid;
+    return processes.find((entry) => entry.type === "browser")?.id ?? this.#child?.pid ?? this.#launchedPid;
   }
 
   async snapshot(input: { maxElements: number }): Promise<BrowserSnapshot> {
@@ -682,10 +729,10 @@ export class BrowserSession implements BrowserAutomation {
 const SESSIONS = new Map<string, BrowserSession>();
 
 /** One browser per Osseo home, shared by every server in this process. */
-export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv): BrowserSession {
+export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }): BrowserSession {
   let session = SESSIONS.get(osseoDir);
   if (session === undefined) {
-    session = new BrowserSession({ osseoDir, ...(env === undefined ? {} : { env }) });
+    session = new BrowserSession({ osseoDir, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }) });
     SESSIONS.set(osseoDir, session);
   }
   return session;

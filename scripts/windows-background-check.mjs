@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+/*
+ * Background placement on Windows: the server with execution.placement "background" works on a hidden desktop.
+ * Apps open there, take typing and clicks, can be pictured and read, and nothing appears on the person's screen.
+ *
+ *   npm run build && node scripts\windows-background-check.mjs
+ *
+ * It needs no administrator rights and leaves nothing behind: the hidden desktop closes with the server.
+ */
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+if (process.platform !== "win32") {
+  console.log(`SKIP  this check drives Windows; nothing to do on ${process.platform}`);
+  process.exit(0);
+}
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SERVER = path.join(REPO, "packages", "mcp-server", "dist", "index.js");
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let passed = 0;
+let failed = 0;
+const check = (name, ok, detail = "") => {
+  if (ok) passed += 1; else failed += 1;
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === "" ? "" : `  (${String(detail).slice(0, 700)})`}`);
+};
+/** Top-level windows on the person's own screen, by title. EnumWindows there never sees the hidden desktop. */
+const realScreenTitles = () => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.MainWindowTitle }"], { encoding: "utf8" });
+
+const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-bg-"));
+const config = path.join(home, "config.json");
+writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, overlay: { mode: "off" }, approvals: { chat: false } }));
+const page = path.join(home, "form.html");
+writeFileSync(page, `<!doctype html><title>Osseo Background Form</title><label>Name <input id="name"></label><button onclick="document.title='Sent '+document.getElementById('name').value">Send it</button>`);
+const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
+delete env.OSSEO_HOST;
+delete env.OSSEO_TOOLS_PROFILE;
+
+const before = realScreenTitles();
+let client;
+try {
+  client = new Client({ name: "windows-background-check", version: "1" }, { capabilities: {} });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env }));
+  const call = async (name, args = {}) => {
+    const reply = await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+    return JSON.parse(reply.content.find((item) => item.type === "text").text);
+  };
+  const why = (r) => r.error ? `${r.error.code}: ${r.error.message}` : JSON.stringify({ data: r.data, observations: r.observations });
+
+  check("the server starts with a hidden desktop", existsSync(path.join(home, "run", "background-display.json")), "no run/background-display.json");
+
+  const opened = await call("open", { app: "notepad.exe" });
+  check("open starts an app on the hidden desktop", opened.ok === true, why(opened));
+  let pad;
+  for (let i = 0; i < 40 && pad === undefined; i += 1) {
+    await sleep(500);
+    pad = (await call("windows")).data?.windows?.find((window) => /notepad/i.test(window.title ?? ""));
+  }
+  check("windows lists the app's window", pad !== undefined);
+  const after = realScreenTitles();
+  check("nothing new appears on the person's screen", after.split("\n").filter((title) => /notepad/i.test(title)).length <= before.split("\n").filter((title) => /notepad/i.test(title)).length, after);
+
+  if (pad !== undefined) {
+    await call("windows", { focus: pad.windowId });
+    const typed = await call("desktop.type_text", { text: "hello background 42" });
+    check("typing reaches the hidden app", typed.ok === true, why(typed));
+    await sleep(800);
+    const read = await call("vision.find_text_on_screen", { query: "background" });
+    check("the hidden app is pictured and its text read", read.ok === true && (read.data?.matches?.length ?? 0) > 0, why(read));
+    const ui = await call("ui.tree", {});
+    check("reading controls is refused on the background desktop, as on Linux", ui.ok !== true, why(ui));
+  }
+
+  const web = await call("open", { url: pathToFileURL(page).href });
+  check("the agent's browser opens a page in the background", web.ok === true, why(web));
+  const seen = await call("see", {});
+  const list = String(seen.data?.list ?? seen.data?.text ?? JSON.stringify(seen.data ?? {}));
+  const number = (role, name) => { const line = list.split("\n").find((item) => item.includes(role) && item.includes(name)); return line === undefined ? undefined : Number(/\[(\d+)\]/.exec(line)?.[1]); };
+  const field = number("textbox", "Name") ?? number("entry", "Name");
+  const button = number("button", "Send it");
+  if (field !== undefined) await call("type", { n: field, text: "Ada" });
+  const clicked = button === undefined ? { ok: false, error: { code: "no_button", message: list.slice(0, 400) } } : await call("click", { n: button });
+  await sleep(800);
+  const titles = (await call("windows")).data?.windows?.map((window) => window.title) ?? [];
+  check("the agent's browser is on the hidden desktop and took the form", clicked.ok === true && titles.some((title) => /Sent Ada/.test(title ?? "")), `${why(clicked)} titles=${JSON.stringify(titles)}`);
+  check("the browser did not appear on the person's screen", !/Osseo Background Form|Sent Ada/.test(realScreenTitles()));
+} catch (error) {
+  check("harness", false, error instanceof Error ? error.message : String(error));
+} finally {
+  await client?.close().catch(() => undefined);
+  await sleep(3000);
+  check("closing the session removes the background record", !existsSync(path.join(home, "run", "background-display.json")));
+  try { rmSync(home, { recursive: true, force: true }); } catch { /* Chrome may still hold the profile for a moment. */ }
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exitCode = failed === 0 ? 0 : 1;

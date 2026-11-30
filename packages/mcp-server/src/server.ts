@@ -108,7 +108,7 @@ import {
   shouldUseWaylandPortal
 } from "@osseo/os-linux";
 import { OVERLAY_FRAME_THICKNESS } from "./frame-trim.js";
-import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, openAndRaise, createWindowsTransport, type OcrReply } from "@osseo/os-windows";
+import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, openAndRaise, createWindowsTransport, createHiddenDesktop, launchCommand, type HiddenDesktop, type OcrReply } from "@osseo/os-windows";
 import { createOverlayRenderer, sweepOrphanedOverlayRenderers, VisualSurfaceCoordinator, WindowsOverlayRenderer, windowsOverlayEnabled, type OverlayRenderer } from "@osseo/app-overlay";
 import type { OsseoMcpContext, LinuxAutomation } from "./context.js";
 import { createDesktopTools } from "./tools/desktop.js";
@@ -301,7 +301,16 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   // cannot start, fail loudly: quietly acting on the person's screen is what
   // they asked to avoid.
   let backgroundDisplay: Extract<Awaited<ReturnType<typeof startBackgroundDisplay>>, { ok: true }> | undefined;
-  if (config.execution?.placement === "background" && options.linux === undefined) {
+  // On Windows the background is a hidden desktop in the person's own session (os-windows/hidden-desktop.ts).
+  let hiddenDesktop: HiddenDesktop | undefined;
+  if (config.execution?.placement === "background" && options.linux === undefined && process.platform === "win32") {
+    try {
+      hiddenDesktop = createHiddenDesktop();
+    } catch (error) {
+      throw new Error(`background_display_unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    await writeBackgroundDisplayInfo(config.osseoDir, hiddenDesktop.name).catch(() => undefined);
+  } else if (config.execution?.placement === "background" && options.linux === undefined) {
     const started = await startBackgroundDisplay();
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;
@@ -442,7 +451,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   const baseLinux: LinuxAutomation =
     options.linux ?? {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
-      ...(backgroundDisplay === undefined ? {} : { backgroundDisplay: backgroundDisplay.display }),
+      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name } : { backgroundDisplay: backgroundDisplay.display }),
       getSystemInfo: () => getLinuxSystemInfo(config, registry),
       checkDependency: (input) => checkLinuxDependency(input),
       detectApp: (input) => detectLinuxApp(input, policy, desktopContext),
@@ -472,7 +481,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       getClipboard: () => getLinuxClipboard(desktopContext),
       // In a nested display nobody is competing for the cursor, so there is nothing to yield to.
       ...(config.execution?.yieldToUser === false || backgroundDisplay !== undefined ? {} : { userIdleMs: () => readUserIdleMs() }),
-      browser: getBrowserSession(config.osseoDir, backgroundDisplay?.env),
+      browser: getBrowserSession(config.osseoDir, backgroundDisplay?.env, hiddenDesktop === undefined ? undefined : (executable, args) => hiddenDesktop!.launch(launchCommand(executable, args))),
       focusWindow: (input) => focusLinuxWindow(input, desktopContext),
       hotkey: (input) => sendLinuxHotkey(input, desktopContext),
       typeText: (input, options) => typeLinuxText(input, desktopContext, options),
@@ -500,7 +509,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     : undefined;
   const linux: LinuxAutomation = windowsHelper !== undefined
     // xdg-open does not exist on Windows: the default browser opens through the shell's own handler.
-    ? windowsAutomation(baseLinux, windowsHelper)
+    ? windowsAutomation(baseLinux, windowsHelper, hiddenDesktop)
     : waylandPortal === undefined ? baseLinux : { ...baseLinux, ...createPortalDesktop(waylandPortal) };
   const serverModulePath = fileURLToPath(import.meta.url);
   const runtime = {
@@ -714,6 +723,10 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await actionTimeline?.close();
       await overlay.close();
       windowsHelper?.close();
+      if (hiddenDesktop !== undefined) {
+        hiddenDesktop.close();
+        await writeBackgroundDisplayInfo(config.osseoDir, undefined).catch(() => undefined);
+      }
       if (process.env.NODE_ENV !== "test") sweepOrphanedOverlayRenderers();
     })();
     return await resourceClosePromise;
@@ -727,8 +740,23 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
 }
 
 /** The shared tools with the desktop parts replaced by the Windows helper. */
-function windowsAutomation(base: LinuxAutomation, helper: WindowsHelperProcess): LinuxAutomation {
-  const desktop = createWindowsDesktop(createWindowsTransport(helper));
+function windowsAutomation(base: LinuxAutomation, helper: WindowsHelperProcess, hidden?: HiddenDesktop): LinuxAutomation {
+  const desktop = createWindowsDesktop(hidden === undefined ? createWindowsTransport(helper) : hidden.transport(helper));
+  if (hidden !== undefined) {
+    return {
+      ...base,
+      ...desktop,
+      // The person's browser would join its running copy on their own screen; the agent's browser runs hidden.
+      openUrl: async (input) => ({ opened: false, url: input.url, launcher: "none", reason: "In background placement web pages open in the agent's own browser: use open with a url." }),
+      openApp: async (input) => {
+        const started = hidden.launch(launchCommand(input.appName));
+        return started.ok
+          ? { opened: true, appId: input.appName, pid: started.pid, strategy: "cli_or_script", reason: "Started on the background desktop." }
+          : { opened: false, appId: input.appName, strategy: "cli_or_script", reason: started.reason };
+      },
+      analyzeImage: (input) => analyzeWindowsImage(helper, input)
+    };
+  }
   return {
     ...base,
     ...desktop,
