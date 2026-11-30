@@ -76,6 +76,12 @@ try {
       if (typeof shot.data?.path === "string") { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Copy-Item -LiteralPath '${shot.data.path}' -Destination "$env:TEMP\\bg-debug.png" -Force`]); console.log("NOTE  saved the picture to %TEMP%\\bg-debug.png"); }
       else console.log(`NOTE  screenshot: ${why(shot)}`);
     }
+    const all = await call("desktop.hotkey", { keys: ["ctrl", "a"], activeWindow: { windowId: pad.windowId } });
+    await call("desktop.type_text", { text: "replaced 77", activeWindow: { windowId: pad.windowId } });
+    await sleep(800);
+    const replaced = await call("vision.find_text_on_screen", { query: "replaced" });
+    const old = await call("vision.find_text_on_screen", { query: "background" });
+    check("a key combination (Ctrl+A) reaches the hidden app", all.ok === true && (replaced.data?.matches?.length ?? 0) > 0 && (old.data?.matches?.length ?? 0) === 0, `${why(all)} replaced=${replaced.data?.matches?.length} old=${old.data?.matches?.length}`);
     const ui = await call("ui.tree", {});
     check("reading controls is refused on the background desktop, as on Linux", ui.ok !== true, why(ui));
   }

@@ -27,7 +27,7 @@ interface Api {
   StartupInfo: unknown;
   CreateDesktopW: Fn; OpenDesktopW: Fn; CloseDesktop: Fn; EnumDesktopWindows: Fn; CreateProcessW: Fn; CloseHandle: Fn;
   IsWindowVisible: Fn; IsWindow: Fn; GetWindowRect: Fn; GetWindowTextLengthW: Fn; GetWindowTextW: Fn; GetClassNameW: Fn;
-  GetWindowThreadProcessId: Fn; ChildWindowFromPointEx: Fn; EnumChildWindows: Fn; GetAncestor: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
+  GetWindowThreadProcessId: Fn; AttachThreadInput: Fn; GetKeyboardState: Fn; SetKeyboardState: Fn; SendMessageTimeoutW: Fn; GetCurrentThreadId: Fn; ChildWindowFromPointEx: Fn; EnumChildWindows: Fn; GetAncestor: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
   GetDC: Fn; ReleaseDC: Fn; PrintWindow: Fn; CreateCompatibleDC: Fn; CreateCompatibleBitmap: Fn; SelectObject: Fn;
   GetDIBits: Fn; DeleteObject: Fn; DeleteDC: Fn; GetSystemMetrics: Fn;
 }
@@ -67,6 +67,11 @@ function load(): Api {
     GetWindowThreadProcessId: u.func("uint32 __stdcall GetWindowThreadProcessId(intptr hwnd, _Out_ uint32 *pid)"),
     EnumChildWindows: u.func("bool __stdcall EnumChildWindows(intptr parent, HdEnumProc *cb, intptr lparam)"),
     GetAncestor: u.func("intptr __stdcall GetAncestor(intptr hwnd, uint32 flags)"),
+    AttachThreadInput: u.func("bool __stdcall AttachThreadInput(uint32 from, uint32 to, bool attach)"),
+    GetKeyboardState: u.func("bool __stdcall GetKeyboardState(_Out_ uint8 *state)"),
+    SetKeyboardState: u.func("bool __stdcall SetKeyboardState(uint8 *state)"),
+    SendMessageTimeoutW: u.func("intptr __stdcall SendMessageTimeoutW(intptr hwnd, uint32 msg, uintptr w, intptr l, uint32 flags, uint32 timeout, _Out_ uintptr *result)"),
+    GetCurrentThreadId: k.func("uint32 __stdcall GetCurrentThreadId()"),
     ChildWindowFromPointEx: u.func("intptr __stdcall ChildWindowFromPointEx(intptr parent, HD_POINT point, uint32 flags)"),
     GetGUIThreadInfo: u.func("bool __stdcall GetGUIThreadInfo(uint32 thread, _Inout_ HD_GUITHREADINFO *info)"),
     PostMessageW: u.func("bool __stdcall PostMessageW(intptr hwnd, uint32 msg, uintptr w, intptr l)"),
@@ -341,8 +346,36 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
           return { sent: 1 };
         }
         const repeat = Math.max(1, Math.min(50, num(p, "repeat", 1)));
+        const modifiers = vks.filter((vk) => vk === 0x10 || vk === 0x11 || vk === 0x12);
         const keys = vks.filter((vk) => vk !== 0x10 && vk !== 0x11 && vk !== 0x12 && vk !== 0x5b);
-        if (keys.length !== vks.length && keys.length > 0) fail("background_shortcut_unsupported", "Key combinations with Ctrl, Alt, Shift or Windows do not reach a window on the background desktop. Use single keys, or click the menu item.");
+        if (vks.includes(0x5b)) fail("background_shortcut_unsupported", "Windows-key shortcuts belong to the person's own desktop and are not sent to the background desktop.");
+        if (modifiers.length > 0 && keys.length > 0) {
+          // A posted key has no Ctrl, Alt or Shift: share the hidden app's input state for a moment, mark those keys
+          // held, and deliver each key synchronously so the app reads that state while it handles it.
+          const target_thread = threadOf(target);
+          const own = Number(api.GetCurrentThreadId());
+          const attached = target_thread !== 0 && target_thread !== own && api.AttachThreadInput(own, target_thread, true) === true;
+          try {
+            const state = Buffer.alloc(256);
+            api.GetKeyboardState(state);
+            const saved = Buffer.from(state);
+            for (const vk of modifiers) { state[vk] = 0x80; state[vk === 0x11 ? 0xa2 : vk === 0x10 ? 0xa0 : 0xa4] = 0x80; }
+            api.SetKeyboardState(state);
+            for (let round = 0; round < repeat; round += 1) {
+              for (const vk of keys) {
+                const alt = modifiers.includes(0x12);
+                const down = alt ? 0x0104 : 0x0100;
+                const up = alt ? 0x0105 : 0x0101;
+                api.SendMessageTimeoutW(target, down, vk, alt ? 0x20000001 : 1, 0x0002, 500, [0]);
+                api.SendMessageTimeoutW(target, up, vk, (alt ? 0xe0000001 : 0xc0000001) | 0, 0x0002, 500, [0]);
+              }
+            }
+            api.SetKeyboardState(saved);
+          } finally {
+            if (attached) api.AttachThreadInput(own, target_thread, false);
+          }
+          return { sent: repeat };
+        }
         for (let round = 0; round < repeat; round += 1) {
           for (const vk of keys) { api.PostMessageW(target, 0x0100, vk, 1); await sleep(15); api.PostMessageW(target, 0x0101, vk, 0xc0000001 | 0); }
           if (round + 1 < repeat) await sleep(20);
