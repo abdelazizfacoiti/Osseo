@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import { WINDOWS_VIEWER_SCRIPT } from "../windows-viewer-script.js";
+
+describe("windows viewer script", () => {
+  it("acts only on a real press, through script-scope handlers", () => {
+    expect(WINDOWS_VIEWER_SCRIPT).not.toContain("GetNewClosure");
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("if ($real) { Invoke-ViewerAction ([string]$sender.Tag) }");
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("does not start");
+  });
+
+  it("runs only fixed commands, compiles nothing, and reads the frame without locking it", () => {
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("$script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; stop = 'agent stop' }");
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("ReadAllBytes($script:Frame)");
+    expect(WINDOWS_VIEWER_SCRIPT).not.toMatch(/Add-Type\s+-(TypeDefinition|MemberDefinition)|Invoke-Expression/i);
+    expect(WINDOWS_VIEWER_SCRIPT).not.toContain("`");
+    expect(WINDOWS_VIEWER_SCRIPT).not.toContain("${");
+  });
+});

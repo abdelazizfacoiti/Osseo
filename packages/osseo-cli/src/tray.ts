@@ -54,7 +54,7 @@ function defaultSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): 
  */
 const WINDOWS_LAUNCH = "(Start-Process -FilePath 'powershell.exe' -ArgumentList $env:OSSEO_TRAY_ARGS -WindowStyle Hidden -PassThru).Id";
 
-function windowsSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): TraySpawned {
+export function windowsSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): TraySpawned {
   const line = args.map((item) => (/\s/.test(item) ? `"${item}"` : item)).join(" ");
   const launched = spawnSync(command, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LAUNCH], { env: { ...env, OSSEO_TRAY_ARGS: line }, encoding: "utf8", timeout: 30_000, windowsHide: true });
   const pid = Number.parseInt(String(launched.stdout ?? "").trim(), 10);

@@ -25,7 +25,7 @@ interface Rect { left: number; top: number; right: number; bottom: number }
 interface Api {
   koffi: { sizeof: (type: unknown) => number };
   StartupInfo: unknown;
-  CreateDesktopW: Fn; CloseDesktop: Fn; EnumDesktopWindows: Fn; CreateProcessW: Fn; CloseHandle: Fn;
+  CreateDesktopW: Fn; OpenDesktopW: Fn; CloseDesktop: Fn; EnumDesktopWindows: Fn; CreateProcessW: Fn; CloseHandle: Fn;
   IsWindowVisible: Fn; IsWindow: Fn; GetWindowRect: Fn; GetWindowTextLengthW: Fn; GetWindowTextW: Fn; GetClassNameW: Fn;
   GetWindowThreadProcessId: Fn; ChildWindowFromPointEx: Fn; EnumChildWindows: Fn; GetAncestor: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
   GetDC: Fn; ReleaseDC: Fn; PrintWindow: Fn; CreateCompatibleDC: Fn; CreateCompatibleBitmap: Fn; SelectObject: Fn;
@@ -53,6 +53,7 @@ function load(): Api {
   loaded = {
     koffi, StartupInfo,
     CreateDesktopW: u.func("intptr __stdcall CreateDesktopW(str16 name, void *device, void *mode, uint32 flags, uint32 access, void *sa)"),
+    OpenDesktopW: u.func("intptr __stdcall OpenDesktopW(str16 name, uint32 flags, bool inherit, uint32 access)"),
     CloseDesktop: u.func("bool __stdcall CloseDesktop(intptr desktop)"),
     EnumDesktopWindows: u.func("bool __stdcall EnumDesktopWindows(intptr desktop, HdEnumProc *cb, intptr lparam)"),
     CreateProcessW: k.func("bool __stdcall CreateProcessW(str16 app, _Inout_ uint16 *cmd, void *pa, void *ta, bool inherit, uint32 flags, void *env, str16 cwd, HD_STARTUPINFOW *si, _Out_ HD_PROCESS_INFORMATION *pi)"),
@@ -102,12 +103,15 @@ export interface HiddenDesktop {
   close(): void;
 }
 
-export function createHiddenDesktop(options: { name?: string } = {}): HiddenDesktop {
+/** Names this module gives hidden desktops; the viewer accepts only these. */
+export const HIDDEN_DESKTOP_NAME = /^osseo-bg-\d{1,10}$/;
+
+export function createHiddenDesktop(options: { name?: string; open?: boolean } = {}): HiddenDesktop {
   const api = load();
   const name = options.name ?? `osseo-bg-${process.pid}`;
-  // DESKTOP_ALL_ACCESS is 0x01ff; GENERIC_ALL also lets programs we start open it.
-  const desktop = Number(api.CreateDesktopW(name, null, null, 0, 0x10000000, null));
-  if (desktop === 0) throw new HelperError("background_desktop_unavailable", "Windows did not create the hidden desktop for background placement.");
+  // GENERIC_ALL, so programs started there can use it. `open` attaches to one another process created (the viewer).
+  const desktop = Number(options.open === true ? api.OpenDesktopW(name, 0, false, 0x10000000) : api.CreateDesktopW(name, null, null, 0, 0x10000000, null));
+  if (desktop === 0) throw new HelperError("background_desktop_unavailable", options.open === true ? "The background desktop is not open." : "Windows did not create the hidden desktop for background placement.");
   let active = 0;
   let pastePending: string | undefined;
   let lastClicked = 0;

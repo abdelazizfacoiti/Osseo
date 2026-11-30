@@ -93,6 +93,22 @@ try {
   const titles = (await call("windows")).data?.windows?.map((window) => window.title) ?? [];
   check("the agent's browser is on the hidden desktop and took the form", clicked.ok === true && titles.some((title) => /Saved Ada/.test(title ?? "")), `${why(clicked)} titles=${JSON.stringify(titles)}`);
   check("the browser did not appear on the person's screen", !/Osseo Background Form|Saved Ada/.test(realScreenTitles()));
+
+  // The viewer: a window on the person's screen showing the hidden desktop.
+  const CLI = path.join(REPO, "packages", "osseo-cli", "dist", "index.js");
+  const viewer = (...args) => execFileSync(process.execPath, [CLI, "viewer", ...args], { env, encoding: "utf8" });
+  const started = viewer("start");
+  check("viewer start opens the viewer", started.includes('"running": true'), started);
+  const frame = path.join(home, "run", "viewer", "frame.png");
+  for (let i = 0; i < 30 && !existsSync(frame); i += 1) await sleep(500);
+  check("the viewer shows pictures of the hidden desktop", existsSync(frame) && readFileSync(frame).subarray(1, 4).toString() === "PNG");
+  let shown = false;
+  for (let i = 0; i < 30 && !shown; i += 1) { await sleep(500); shown = /Osseo viewer/.test(realScreenTitles()); }
+  check("the viewer window is on the person's screen", shown);
+  viewer("stop");
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i += 1) { await sleep(500); gone = !/Osseo viewer/.test(realScreenTitles()); }
+  check("viewer stop closes it", gone);
 } catch (error) {
   check("harness", false, error instanceof Error ? error.message : String(error));
 } finally {

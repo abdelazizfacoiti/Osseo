@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { captureDisplayFrame, isValidDisplay } from "@osseo/os-linux";
 import { parseFlags } from "./flags.js";
+import { WINDOWS_VIEWER_SCRIPT } from "@osseo/app-overlay";
+import { createHiddenDesktop, HIDDEN_DESKTOP_NAME } from "@osseo/os-windows";
+import { windowsSpawn } from "./tray.js";
 
 /*
  * `osseo viewer start|stop|status`: the small window that shows the
@@ -25,6 +28,8 @@ export interface ViewerDeps {
   node?: string;
   entry?: string;
   env?: NodeJS.ProcessEnv;
+  /** Test seam: defaults to this machine. */
+  platform?: NodeJS.Platform;
 }
 
 interface PidRecord { pid: number; framesPid?: number; display: string; startedAt: string }
@@ -41,7 +46,7 @@ function defaultAlive(pid: number): boolean {
 }
 
 function defaultSpawn(command: string, args: string[], env: NodeJS.ProcessEnv): SpawnedProcess {
-  const child = spawn(command, args, { detached: true, stdio: "ignore", shell: false, env });
+  const child = spawn(command, args, { detached: true, stdio: "ignore", shell: false, env, windowsHide: true });
   child.on("error", () => undefined);
   return child;
 }
@@ -94,7 +99,9 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     if (existing !== undefined) return fail("viewer start", `viewer_already_running (pid ${existing.pid}); stop it with: osseo viewer stop`);
     const display = parsed.values.get("display") ?? (await recordedDisplay(agentHome));
     if (display === undefined) return fail("viewer start", "no_display: pass --display :N (the server does not record its background display yet)");
-    if (!isValidDisplay(display)) return fail("viewer start", "bad_display: use a value like :90");
+    const windows = (deps.platform ?? process.platform) === "win32";
+    if (windows ? !HIDDEN_DESKTOP_NAME.test(display) : !isValidDisplay(display)) return fail("viewer start", windows ? "bad_display: the background desktop name is not one Osseo made" : "bad_display: use a value like :90");
+    if (windows) return await startWindowsViewer(agentHome, display, deps);
     const script = deps.scriptPath ?? fileURLToPath(new URL("../../app-overlay/runtime/viewer.py", import.meta.url));
     const node = deps.node ?? process.execPath;
     const entry = deps.entry ?? process.argv[1] ?? "";
@@ -134,12 +141,48 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
  * Internal: capture the display about twice a second into run/viewer/frame.png
  * until the window is gone or run/viewer.stop appears; then remove the PID file.
  */
+/** Windows: the PowerShell viewer window plus the same frame loop, reading the hidden desktop by name. */
+async function startWindowsViewer(agentHome: string, desktop: string, deps: ViewerDeps): Promise<Output> {
+  const node = deps.node ?? process.execPath;
+  const entry = deps.entry ?? process.argv[1] ?? "";
+  await ensureRunDir(framesDir(agentHome));
+  await rm(stopPath(agentHome), { force: true });
+  const frame = path.join(framesDir(agentHome), "frame.png");
+  const script = path.join(runDir(agentHome), "windows-viewer.ps1");
+  await writeFile(script, WINDOWS_VIEWER_SCRIPT, "utf8");
+  const childEnv: NodeJS.ProcessEnv = { ...(deps.env ?? process.env), OSSEO_HOME: agentHome };
+  // Paths travel in the environment, so none is ever parsed as PowerShell.
+  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry, OSSEO_VIEWER_FRAME: frame });
+  if (viewer.pid === undefined) return fail("viewer start", "viewer_spawn_failed");
+  viewer.unref();
+  const frames = (deps.spawnProcess ?? defaultSpawn)(node, [entry, "viewer", "frames", "--display", desktop, "--viewer-pid", String(viewer.pid)], childEnv);
+  frames.unref();
+  await writePid(agentHome, { pid: viewer.pid, ...(frames.pid === undefined ? {} : { framesPid: frames.pid }), display: desktop, startedAt: new Date().toISOString() });
+  return { ok: true, command: "viewer start", data: { running: true, pid: viewer.pid, display: desktop } };
+}
+
+/** One picture of the hidden desktop's front window, written whole (temp file, then rename). */
+async function captureWindowsFrame(desktop: string, directory: string): Promise<{ ok: boolean }> {
+  try {
+    const opened = createHiddenDesktop({ name: desktop, open: true });
+    try {
+      const shot = opened.frame();
+      if (shot === undefined) return { ok: true };
+      const temporary = path.join(directory, `frame.png.tmp-${process.pid}`);
+      await writeFile(temporary, shot.png);
+      await rename(temporary, path.join(directory, "frame.png"));
+      return { ok: true };
+    } finally { opened.close(); }
+  } catch { return { ok: false }; }
+}
+
 async function frameLoop(agentHome: string, display: string | undefined, viewerPid: number, alive: (pid: number) => boolean): Promise<Output> {
-  if (display === undefined || !isValidDisplay(display)) return fail("viewer frames", "bad_display");
+  const windows = process.platform === "win32";
+  if (display === undefined || (windows ? !HIDDEN_DESKTOP_NAME.test(display) : !isValidDisplay(display))) return fail("viewer frames", "bad_display");
   const { existsSync } = await import("node:fs");
   let failures = 0;
   while (!existsSync(stopPath(agentHome)) && (!Number.isInteger(viewerPid) || alive(viewerPid))) {
-    const result = await captureDisplayFrame(display, { directory: framesDir(agentHome), timeoutMs: 3_000 });
+    const result = windows ? await captureWindowsFrame(display, framesDir(agentHome)) : await captureDisplayFrame(display, { directory: framesDir(agentHome), timeoutMs: 3_000 });
     failures = result.ok ? 0 : failures + 1;
     if (failures >= 60) break;
     await new Promise((resolve) => setTimeout(resolve, 500));
