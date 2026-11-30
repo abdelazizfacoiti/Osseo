@@ -188,7 +188,9 @@ async function setupGuide(args: ReturnType<typeof parseFlags>): Promise<Output> 
         target: program.target,
         label: program.label,
         installed: onPath(program.command),
-        registered: report?.configured === true && report.matches !== false,
+        // Cursor and Copilot read a file in the current folder: an Osseo checkout ships one, which says nothing
+        // about this machine unless the client itself is installed.
+        registered: report?.configured === true && report.matches !== false && (onPath(program.command) || (program.target !== "cursor" && program.target !== "copilot")),
         // Works from a checkout (no `osseo` on PATH). User scope: the default is the current folder only.
         ...(claudeCode ? { registerCommand: `claude mcp add osseo --scope user -- node "${mcpEntry()}"`, verifyCommand: "claude mcp list" } : {})
       };

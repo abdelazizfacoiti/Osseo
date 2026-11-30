@@ -857,6 +857,7 @@ export async function runTool<Input>(
   const visibleAction = shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode) && inputPassesSchema(tool, input);
   // Preview-only nested plan steps are not actions the user should see happen.
   const finishTimelineEntry = visibleAction && options.previewOnly !== true ? context.actionTimeline?.begin(tool.name, input) : undefined;
+  const recordedBefore = context.actionTimeline?.recorded ?? 0;
   if (visibleAction) {
     const overlayStartedAt = Date.now();
     const target = await actionTargetFor(tool.name, input, context);
@@ -1057,6 +1058,12 @@ export async function runTool<Input>(
   }
 
   void finishTimelineEntry?.(result).catch(() => undefined);
+  // A numbered action (click, type, key...) that failed before calling its desktop tool left no row: add one, so a
+  // refused or failed step is in the panel like any other.
+  if (finishTimelineEntry === undefined && tool.delegatesExecutionArgs === true && !result.ok && options.previewOnly !== true
+    && result.error?.code !== "confirmation_required" && context.actionTimeline !== undefined && context.actionTimeline.recorded === recordedBefore) {
+    void context.actionTimeline.begin(tool.name, input)(result).catch(() => undefined);
+  }
   const actionStatus = await action?.finish(result).catch(() => undefined);
   if (actionStatus !== undefined && !actionStatus.hidden && (!actionStatus.visible || actionStatus.error !== undefined)) {
     // Report an overlay failure once per session: repeating it on every result is noise.

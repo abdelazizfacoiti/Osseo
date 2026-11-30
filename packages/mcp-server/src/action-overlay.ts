@@ -423,7 +423,9 @@ export class ToolActionOverlay {
   }
 
   #detailText(phase: ToolActionPhase, current: ActiveAction | undefined): string {
-    const summary = current?.summary ?? this.#last?.summary ?? "Working";
+    const raw = current?.summary ?? this.#last?.summary ?? "Working";
+    // "Click" then "No action executed." read as one phrase: end the summary as a sentence first.
+    const summary = /[.!?]$/.test(raw) ? raw : `${raw}.`;
     if (phase === "paused") return `${summary} Paused by the operator. Resume to allow the next state-changing action.`;
     if (phase === "waiting_approval") return `${summary} No action executed. Run "osseo confirmations" to review and approve.`;
     if (phase === "preview") return `${summary} No action executed.`;
@@ -496,6 +498,8 @@ export class ToolActionOverlay {
     if (phase === "paused") return [["Resume", "resume"], ["Stop", "emergency_stop_requested"], ...(this.#active.size === 0 ? [["Dismiss", "dismissed"] as [string, "dismissed"]] : [])];
     if (phase === "running") return [["Pause", "pause"], ["Stop", "emergency_stop_requested"]];
     if (phase === "waiting_approval") return [["Stop", "emergency_stop_requested"], ["Dismiss", "dismissed"]];
+    // Halted: nothing runs, so Pause means nothing. Resuming is in the terminal (see the card's text).
+    if (phase === "halted") return [["Dismiss", "dismissed"]];
     return [["Pause", "pause"], ["Dismiss", "dismissed"]];
   }
 

@@ -130,6 +130,7 @@ function defaultClock(epochMs: number): string {
 }
 
 export class ActionTimeline {
+  #recorded = 0;
   readonly #manager: OverlayManager;
   readonly #widgetId: string;
   readonly #max: number;
@@ -168,7 +169,11 @@ export class ActionTimeline {
 
   get widgetId(): string { return this.#widgetId; }
 
+  /** How many calls have been recorded since start; a wrapper uses it to see whether its nested call showed up. */
+  get recorded(): number { return this.#recorded; }
+
   begin(tool: string, input: unknown): (result: ToolResult) => Promise<void> {
+    this.#recorded += 1;
     const entry: Entry = { id: ++this.#sequence, label: describeAction(tool, input), observe: OBSERVE_TOOLS.has(tool), state: "running", startedAt: this.#now() };
     if (this.#dismissedByUser && entry.startedAt - this.#lastActivityAt >= this.#reopenAfterMs) this.#dismissedByUser = false;
     this.#lastActivityAt = entry.startedAt;
@@ -215,12 +220,12 @@ export class ActionTimeline {
   widget(): OverlayWidget {
     const components: OverlayWidgetComponent[] = [];
     const alerts = this.#alerts;
-    if (alerts.attention !== undefined) {
-      components.push({ type: "status_badge", status: "warning", text: "Waiting for you" });
-      components.push({ type: "warning", text: alerts.attention.source === "osseo" ? "Osseo needs approval: press Approve on the approval card, or run osseo confirmations." : `${alerts.attention.source} is asking for permission in its terminal.` });
-    } else if (alerts.stopped) {
+    if (alerts.stopped) {
       components.push({ type: "status_badge", status: "danger", text: "Stopped" });
       components.push({ type: "warning", text: "Actions are blocked. Resume from the task card or run: osseo agent resume --stop" });
+    } else if (alerts.attention !== undefined) {
+      components.push({ type: "status_badge", status: "warning", text: "Waiting for you" });
+      components.push({ type: "warning", text: alerts.attention.source === "osseo" ? "Osseo needs approval: press Approve on the approval card, or run osseo confirmations." : `${alerts.attention.source} is asking for permission in its terminal.` });
     } else if (alerts.paused) {
       components.push({ type: "status_badge", status: "warning", text: "Paused" });
     } else {
@@ -233,7 +238,7 @@ export class ActionTimeline {
       title: "Agent activity",
       components,
       placement: "top_right",
-      style: { semantic: alerts.attention !== undefined || alerts.paused ? "warning" : alerts.stopped ? "danger" : "info", elevation: "low" },
+      style: { semantic: alerts.stopped ? "danger" : alerts.attention !== undefined || alerts.paused ? "warning" : "info", elevation: "low" },
       interaction: { interactive: true, focus: "never", dismissible: true, allowedEvents: ["dismissed"] },
       sensitivity: "public",
       ttlMs: 300_000,

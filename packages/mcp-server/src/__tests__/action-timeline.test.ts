@@ -124,3 +124,20 @@ describe("action timeline", () => {
     await running(ok);
   });
 });
+
+describe("action timeline when stopped", () => {
+  it("says Stopped even while an approval is pending", async () => {
+    const { instance } = timeline(async () => ({ stopped: true, paused: false, attention: { source: "osseo", reason: "confirmation" } }));
+    await instance.begin("desktop.click", { x: 1, y: 1 })(toolSuccess({ tool: "desktop.click", riskLevel: "low", data: {}, observations: [] }));
+    let badge = "";
+    for (let i = 0; i < 100 && badge !== "Stopped"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const first = instance.widget().components.find((item) => item.type === "status_badge");
+      badge = first?.type === "status_badge" ? first.text : "";
+    }
+    expect(badge).toBe("Stopped");
+    expect(instance.widget().style?.semantic).toBe("danger");
+    await instance.close();
+  });
+});
+
