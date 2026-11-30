@@ -35,7 +35,7 @@ const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-bg-"));
 const config = path.join(home, "config.json");
 writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, overlay: { mode: "off" }, approvals: { chat: false } }));
 const page = path.join(home, "form.html");
-writeFileSync(page, `<!doctype html><title>Osseo Background Form</title><label>Name <input id="name"></label><button onclick="document.title='Sent '+document.getElementById('name').value">Send it</button>`);
+writeFileSync(page, `<!doctype html><title>Osseo Background Form</title><label>Name <input id="name"></label><button onclick="document.title='Saved '+document.getElementById('name').value">Save name</button>`);
 const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
 delete env.OSSEO_HOST;
 delete env.OSSEO_TOOLS_PROFILE;
@@ -66,7 +66,7 @@ try {
 
   if (pad !== undefined) {
     await call("windows", { focus: pad.windowId });
-    const typed = await call("desktop.type_text", { text: "hello background 42" });
+    const typed = await call("desktop.type_text", { text: "hello background 42", activeWindow: { windowId: pad.windowId } });
     check("typing reaches the hidden app", typed.ok === true, why(typed));
     await sleep(800);
     const read = await call("vision.find_text_on_screen", { query: "background" });
@@ -81,13 +81,13 @@ try {
   const list = String(seen.data?.list ?? seen.data?.text ?? JSON.stringify(seen.data ?? {}));
   const number = (role, name) => { const line = list.split("\n").find((item) => item.includes(role) && item.includes(name)); return line === undefined ? undefined : Number(/\[(\d+)\]/.exec(line)?.[1]); };
   const field = number("textbox", "Name") ?? number("entry", "Name");
-  const button = number("button", "Send it");
+  const button = number("button", "Save name");
   if (field !== undefined) await call("type", { n: field, text: "Ada" });
   const clicked = button === undefined ? { ok: false, error: { code: "no_button", message: list.slice(0, 400) } } : await call("click", { n: button });
   await sleep(800);
   const titles = (await call("windows")).data?.windows?.map((window) => window.title) ?? [];
-  check("the agent's browser is on the hidden desktop and took the form", clicked.ok === true && titles.some((title) => /Sent Ada/.test(title ?? "")), `${why(clicked)} titles=${JSON.stringify(titles)}`);
-  check("the browser did not appear on the person's screen", !/Osseo Background Form|Sent Ada/.test(realScreenTitles()));
+  check("the agent's browser is on the hidden desktop and took the form", clicked.ok === true && titles.some((title) => /Saved Ada/.test(title ?? "")), `${why(clicked)} titles=${JSON.stringify(titles)}`);
+  check("the browser did not appear on the person's screen", !/Osseo Background Form|Saved Ada/.test(realScreenTitles()));
 } catch (error) {
   check("harness", false, error instanceof Error ? error.message : String(error));
 } finally {
