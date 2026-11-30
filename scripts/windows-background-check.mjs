@@ -71,6 +71,11 @@ try {
     await sleep(800);
     const read = await call("vision.find_text_on_screen", { query: "background" });
     check("the hidden app is pictured and its text read", read.ok === true && (read.data?.matches?.length ?? 0) > 0, why(read));
+    if (!(read.ok === true && (read.data?.matches?.length ?? 0) > 0)) {
+      const shot = await call("desktop.screenshot", { outputDir: path.join(home, "screenshots"), filename: "bg-debug.png", format: "png", includeActiveWindowOnly: true });
+      if (typeof shot.data?.path === "string") { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Copy-Item -LiteralPath '${shot.data.path}' -Destination "$env:TEMP\\bg-debug.png" -Force`]); console.log("NOTE  saved the picture to %TEMP%\\bg-debug.png"); }
+      else console.log(`NOTE  screenshot: ${why(shot)}`);
+    }
     const ui = await call("ui.tree", {});
     check("reading controls is refused on the background desktop, as on Linux", ui.ok !== true, why(ui));
   }
