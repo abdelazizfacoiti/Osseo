@@ -105,6 +105,14 @@ try {
   let shown = false;
   for (let i = 0; i < 30 && !shown; i += 1) { await sleep(500); shown = /Osseo viewer/.test(realScreenTitles()); }
   check("the viewer window is on the person's screen", shown);
+  if (process.argv.includes("--click-test")) {
+    // A person's own click on the viewer's Stop. The script's own click is not tried: this check is for the person.
+    console.log("CLICK STOP: click Stop in the 'Osseo viewer' window with your mouse (10 min).");
+    const flag = path.join(home, "run", "stop.requested");
+    let stopped = false;
+    for (let i = 0; i < 1200 && !stopped; i += 1) { await sleep(500); stopped = existsSync(flag); }
+    check("a real click on the viewer's Stop stops the agent", stopped, "no stop within 10 minutes");
+  }
   viewer("stop");
   let gone = false;
   for (let i = 0; i < 20 && !gone; i += 1) { await sleep(500); gone = !/Osseo viewer/.test(realScreenTitles()); }
