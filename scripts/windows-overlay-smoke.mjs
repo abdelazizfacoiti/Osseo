@@ -131,7 +131,7 @@ try {
 
     // The real click does not need UI Automation: you click the card yourself.
     console.log("");
-    console.log("CLICK STOP: click the red-bordered card's Stop button with the mouse now (${Math.round(clickWaitMs / 1000)} s). Do not use the keyboard.");
+    console.log(`CLICK STOP: click the red-bordered card's Stop button with the mouse now (${Math.round(clickWaitMs / 1000)} s). Do not use the keyboard.`);
     const deadline = Date.now() + clickWaitMs;
     let received = [];
     while (Date.now() < deadline && !received.some((event) => event.event === "emergency_stop_requested")) {
