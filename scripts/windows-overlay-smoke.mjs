@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_OVERLAY = path.join(REPO, "packages", "app-overlay", "dist", "index.js");
 const OS_WINDOWS = path.join(REPO, "packages", "os-windows", "dist", "index.js");
+const clickWaitMs = Number(process.env.OSSEO_CLICK_WAIT_MS ?? 30_000);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const counts = { PASS: 0, FAIL: 0, SKIP: 0, NOTE: 0 };
 const record = (status, name, detail = "") => {
@@ -130,14 +131,14 @@ try {
 
     // The real click does not need UI Automation: you click the card yourself.
     console.log("");
-    console.log("CLICK STOP: click the red-bordered card's Stop button with the mouse now (30 s). Do not use the keyboard.");
-    const deadline = Date.now() + 30_000;
+    console.log("CLICK STOP: click the red-bordered card's Stop button with the mouse now (${Math.round(clickWaitMs / 1000)} s). Do not use the keyboard.");
+    const deadline = Date.now() + clickWaitMs;
     let received = [];
     while (Date.now() < deadline && !received.some((event) => event.event === "emergency_stop_requested")) {
       await sleep(500);
       received = received.concat(await renderer.drainEvents());
     }
-    check("a real click on Stop is accepted: emergency_stop_requested arrives", received.some((event) => event.event === "emergency_stop_requested"), received.length === 0 ? "no event within 30 s" : JSON.stringify(received));
+    check("a real click on Stop is accepted: emergency_stop_requested arrives", received.some((event) => event.event === "emergency_stop_requested"), received.length === 0 ? `no event within ${Math.round(clickWaitMs / 1000)} s` : JSON.stringify(received));
     record("NOTE", "events after the real click", JSON.stringify(received.map((event) => event.event)));
   }
 
