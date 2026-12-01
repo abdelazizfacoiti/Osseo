@@ -350,30 +350,14 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
         const keys = vks.filter((vk) => vk !== 0x10 && vk !== 0x11 && vk !== 0x12 && vk !== 0x5b);
         if (vks.includes(0x5b)) fail("background_shortcut_unsupported", "Windows-key shortcuts belong to the person's own desktop and are not sent to the background desktop.");
         if (modifiers.length > 0 && keys.length > 0) {
-          // A posted key has no Ctrl, Alt or Shift: share the hidden app's input state for a moment, mark those keys
-          // held, and deliver each key synchronously so the app reads that state while it handles it.
-          const target_thread = threadOf(target);
-          const own = Number(api.GetCurrentThreadId());
-          const attached = target_thread !== 0 && target_thread !== own && api.AttachThreadInput(own, target_thread, true) === true;
-          try {
-            const state = Buffer.alloc(256);
-            api.GetKeyboardState(state);
-            const saved = Buffer.from(state);
-            for (const vk of modifiers) { state[vk] = 0x80; state[vk === 0x11 ? 0xa2 : vk === 0x10 ? 0xa0 : 0xa4] = 0x80; }
-            api.SetKeyboardState(state);
-            for (let round = 0; round < repeat; round += 1) {
-              for (const vk of keys) {
-                const alt = modifiers.includes(0x12);
-                const down = alt ? 0x0104 : 0x0100;
-                const up = alt ? 0x0105 : 0x0101;
-                api.SendMessageTimeoutW(target, down, vk, alt ? 0x20000001 : 1, 0x0002, 500, [0]);
-                api.SendMessageTimeoutW(target, up, vk, (alt ? 0xe0000001 : 0xc0000001) | 0, 0x0002, 500, [0]);
-              }
-            }
-            api.SetKeyboardState(saved);
-          } finally {
-            if (attached) api.AttachThreadInput(own, target_thread, false);
-          }
+          // A posted key carries no Ctrl, Alt or Shift, and a thread on the hidden desktop cannot share keyboard state
+          // with this one (AttachThreadInput fails across desktops). The common edit shortcuts become the edit
+          // control's own messages; anything else is refused rather than sent as a plain key.
+          const EDIT: Record<number, [number, number, number]> = { 0x41: [0x00b1, 0, -1], 0x43: [0x0301, 0, 0], 0x58: [0x0300, 0, 0], 0x5a: [0x0304, 0, 0] };
+          const edit = modifiers.length === 1 && modifiers[0] === 0x11 && keys.length === 1 ? EDIT[keys[0]!] : undefined;
+          if (edit === undefined) fail("background_shortcut_unsupported", "On the background desktop only Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+Z reach the app. Use single keys, or click the menu item.");
+          const [message, wParam, lParam] = edit!;
+          for (let round = 0; round < repeat; round += 1) api.SendMessageTimeoutW(target, message, wParam, lParam, 0x0002, 500, [0]);
           return { sent: repeat };
         }
         for (let round = 0; round < repeat; round += 1) {
