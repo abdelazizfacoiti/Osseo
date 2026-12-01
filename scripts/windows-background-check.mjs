@@ -82,6 +82,10 @@ try {
     const replaced = await call("vision.find_text_on_screen", { query: "replaced" });
     const old = await call("vision.find_text_on_screen", { query: "background" });
     check("a key combination (Ctrl+A) reaches the hidden app", all.ok === true && (replaced.data?.matches?.length ?? 0) > 0 && (old.data?.matches?.length ?? 0) === 0, `retyped=${why(retyped)} replaced=${replaced.data?.matches?.length} old=${old.data?.matches?.length}`);
+    if (!((replaced.data?.matches?.length ?? 0) > 0)) {
+      const shot = await call("desktop.screenshot", { outputDir: path.join(home, "screenshots"), filename: "ctrl-a.png", format: "png", includeActiveWindowOnly: true });
+      if (typeof shot.data?.path === "string") { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Copy-Item -LiteralPath '${shot.data.path}' -Destination "$env:TEMP\\ctrl-a.png" -Force`]); console.log("NOTE  saved the picture to %TEMP%\\ctrl-a.png"); }
+    }
     const ui = await call("ui.tree", {});
     check("reading controls is refused on the background desktop, as on Linux", ui.ok !== true, why(ui));
   }
