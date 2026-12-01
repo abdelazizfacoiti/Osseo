@@ -36,7 +36,11 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 
 ## Known limits
 
-- On Windows there is no background placement, and so no viewer window for it.
+- On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
+  Apps and the agent's browser open there; `osseo viewer start` shows it with Pause, Resume and Stop. Reading
+  controls (`ui.*`) is refused there, as on Linux; pictures and OCR work. Key combinations are sent to the app's
+  window directly; the Windows key is refused. Opening a URL in your default browser is refused: the agent uses its
+  own browser.
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:
   it works, but it is slower and less exact than numbered controls.
 - Password, one-time-code and card fields are never typed into, on any platform.
