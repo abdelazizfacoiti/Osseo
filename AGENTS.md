@@ -29,8 +29,9 @@ GUI clicking/typing is fallback only. Use guide mode for unsupported or sensitiv
 process through koffi 3.3.8 (`packages/os-windows/src/native-desktop.ts`); the PowerShell helper keeps UI Automation,
 OCR and the JPEG conversion and captures nothing. With Defender real-time protection on, in a Windows 11 VM: desktop
 check 32/32, `windows-live-check.mjs --cards` 50/50, `--cards --host` 53/53, no detections. The Windows zip allows one
-native file, koffi's win32-x64 build, so it must be built from a stage made on Windows. Still missing against Linux:
-background placement and its viewer. A person's own mouse click on a card's Stop was accepted and a synthetic
+native file, koffi's win32-x64 build, so it must be built from a stage made on Windows. Background placement runs on a
+hidden desktop (`packages/os-windows/src/hidden-desktop.ts`) with the viewer (`windows-viewer-script.ts`):
+`scripts/windows-background-check.mjs` 16/16 and a person's click on the viewer's Stop accepted (VM, Defender on, 2026-12-01). A person's own mouse click on a card's Stop was accepted and a synthetic
 click refused (`windows-overlay-smoke.mjs` 10/10, Windows 11 VM with the SPICE agent off, 2026-11-30).
 
 ## Architecture rules
