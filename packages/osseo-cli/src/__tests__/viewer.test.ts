@@ -22,7 +22,7 @@ function stub(alive = true) {
 describe("osseo viewer", () => {
   it("status says not running without a PID file", async () => {
     const result = await viewerCommand(["status"], home(), stub().deps);
-    expect(result).toEqual({ ok: true, command: "viewer status", data: { running: false } });
+    expect(result).toEqual({ ok: true, command: "viewer status", data: { running: false, viewers: [] } });
   });
 
   it("start spawns a viewer and a frame loop with fixed arguments and writes a 0600 PID file", async () => {
@@ -33,7 +33,8 @@ describe("osseo viewer", () => {
     expect(calls[0]!.command).toBe("python3");
     expect(calls[0]!.args.slice(0, 1)).toEqual(["/x/viewer.py"]);
     expect(calls[1]!.args).toEqual(["/x/index.js", "viewer", "frames", "--display", ":90", "--viewer-pid", "4000"]);
-    const pidFile = path.join(agentHome, "run", "viewer.pid");
+    expect(calls[0]!.args).toContain(path.join(agentHome, "run", "viewer", "90", "frame.png"));
+    const pidFile = path.join(agentHome, "run", "viewers", "90.json");
     expect(statSync(pidFile).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(pidFile, "utf8"))).toMatchObject({ pid: 4000, display: ":90" });
     expect(await viewerCommand(["status"], agentHome, deps)).toMatchObject({ data: { running: true, pid: 4000 } });
@@ -54,7 +55,7 @@ describe("osseo viewer", () => {
     await viewerCommand(["start", "--display", ":90"], agentHome, stub().deps);
     const gone = stub(false).deps;
     expect(await viewerCommand(["status"], agentHome, gone)).toMatchObject({ data: { running: false } });
-    expect(existsSync(path.join(agentHome, "run", "viewer.pid"))).toBe(false);
+    expect(existsSync(path.join(agentHome, "run", "viewers", "90.json"))).toBe(false);
     expect((await viewerCommand(["start", "--display", ":91"], agentHome, stub().deps)).ok).toBe(true);
   });
 
@@ -70,6 +71,25 @@ describe("osseo viewer", () => {
     mkdirSync(path.join(agentHome, "run"), { recursive: true });
     writeFileSync(path.join(agentHome, "run", "background-display.json"), JSON.stringify({ display: ":93" }));
     expect(await viewerCommand(["start"], agentHome, stub().deps)).toMatchObject({ ok: true, data: { display: ":93" } });
+  });
+
+  it("opens one viewer per agent's background display, each with its own title, and skips displays already shown", async () => {
+    const agentHome = home();
+    const records = path.join(agentHome, "run", "background-displays");
+    mkdirSync(records, { recursive: true });
+    writeFileSync(path.join(records, "session-a.json"), JSON.stringify({ display: ":90", sessionId: "session-a" }));
+    writeFileSync(path.join(records, "session-b.json"), JSON.stringify({ display: ":91", sessionId: "session-b" }));
+    const { deps, calls } = stub();
+    const result = await viewerCommand(["start"], agentHome, deps);
+    expect(result).toMatchObject({ ok: true, data: { viewers: [{ display: ":90" }, { display: ":91" }] } });
+    const windows = calls.filter((call) => call.command === "python3");
+    expect(windows.map((call) => call.args[call.args.indexOf("--title") + 1])).toEqual(["Osseo viewer :90", "Osseo viewer :91"]);
+    expect(windows.map((call) => call.args[call.args.indexOf("--frame") + 1])).toEqual([path.join(agentHome, "run", "viewer", "90", "frame.png"), path.join(agentHome, "run", "viewer", "91", "frame.png")]);
+    writeFileSync(path.join(records, "session-c.json"), JSON.stringify({ display: ":92", sessionId: "session-c" }));
+    const more = await viewerCommand(["start"], agentHome, deps);
+    expect(more).toMatchObject({ ok: true, data: { display: ":92" } });
+    expect(calls.filter((call) => call.command === "python3")).toHaveLength(3);
+    expect((await viewerCommand(["status"], agentHome, deps)).data).toMatchObject({ running: true, viewers: [{ display: ":90" }, { display: ":91" }, { display: ":92" }] });
   });
 
   it("stop writes the stop file and nothing else", async () => {

@@ -278,7 +278,11 @@ async function textPresent(context: OsseoMcpContext, text: string): Promise<bool
   const active = (await context.linux.getActiveWindow().catch(() => undefined))?.activeWindow;
   if (active === undefined || (active.pid === undefined && active.appName === undefined)) return false;
   const found = await context.linux.findAccessibilityElement({ ...(active.pid !== undefined ? { pid: active.pid } : { appName: active.appName! }), query: text, limit: 1 }).catch(() => undefined);
-  return found?.supported === true && found.candidates.length > 0;
+  if (found?.supported === true && found.candidates.length > 0) return true;
+  // Some controls do not expose their text to accessibility (a GTK 4 search box, a canvas): read the screen too.
+  const read = await callGoverned(context, "vision.find_text_on_screen", { query: text }).catch(() => undefined);
+  const matches = (read?.data as { matches?: unknown[] } | undefined)?.matches;
+  return read?.ok === true && Array.isArray(matches) && matches.length > 0;
 }
 
 export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {

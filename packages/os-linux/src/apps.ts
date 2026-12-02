@@ -379,7 +379,9 @@ export function routeLinuxAppStrategy(
 export async function openLinuxApp(
   input: { appName: string },
   policy: RuntimePolicy,
-  context: LinuxLookupContext = {}
+  context: LinuxLookupContext = {},
+  /** Added after the app's own arguments (a background display gives browsers their own profile this way). */
+  extraArgs: (command: string) => string[] = () => []
 ): Promise<AppOpenResult> {
   const detection = await detectLinuxApp({ appName: input.appName }, policy, context);
 
@@ -396,7 +398,7 @@ export async function openLinuxApp(
   const commandArgs =
     desktopEntry?.exec === undefined ? [detection.executablePath ?? input.appName] : parseDesktopExec(desktopEntry.exec);
   const command = commandArgs[0];
-  const args = commandArgs.slice(1);
+  const args = [...commandArgs.slice(1), ...(command === undefined ? [] : extraArgs(command))];
 
   if (command === undefined) {
     const result: AppOpenResult = {

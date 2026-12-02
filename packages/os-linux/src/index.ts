@@ -22,3 +22,4 @@ export * from "./background-display.js";
 export * from "./effect.js";
 export * from "./viewer-frames.js";
 export * from "./py-worker.js";
+export * from "./apps-background.js";

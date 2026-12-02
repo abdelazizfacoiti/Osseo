@@ -358,6 +358,16 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
         if (!inside) return fail("bounds_off_screen", `Step ${index + 1}: the box ${b.x},${b.y} ${b.width}x${b.height} is not on the screen.`);
       }
 
+      // Background placement: the controls are on the background display, and the person sees it as a window on
+      // their screen. Marks are drawn over that window; presses are watched on the background display itself.
+      let shift = { x: 0, y: 0 };
+      if (context.linux.backgroundDisplay !== undefined) {
+        const origin = await context.linux.backgroundOrigin?.().catch(() => undefined);
+        if (origin === undefined) return fail("background_display_hidden", "The background display's window is not visible on the person's screen (minimized, or a hidden desktop), so the guide has nowhere to draw.", ["Ask the person to bring the Osseo background desktop window up, or tell them the steps in text."]);
+        shift = origin;
+      }
+      const drawn = (bounds: Bounds): Bounds => ({ ...bounds, x: bounds.x + shift.x, y: bounds.y + shift.y });
+
       await clearGuide(context);
 
       const ttlMs = Math.min(OVERLAY_MAX_TTL_MS, (input.ttlSeconds ?? DEFAULT_TTL_SECONDS) * 1000);
@@ -385,7 +395,7 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
       // Teach mode: with waitForClick and a renderer that can draw widgets, one card with Back/Next/Done
       // replaces the tooltips. Without waitForClick the guide is exactly the plain one.
       let teach = input.waitForClick === true && typeof overlay.showWidget === "function" && typeof overlay.pollEvents === "function";
-      const targetFor = (index: number): OverlayTargetBinding => ({ kind: "window_region", windowId, bounds: placed[index]!.bounds, expiresAt });
+      const targetFor = (index: number): OverlayTargetBinding => ({ kind: "window_region", windowId, bounds: drawn(placed[index]!.bounds), expiresAt });
       const boxId = (index: number) => `guide-${run}-${index}-box`;
       const cardId = (index: number) => `guide-${run}-${index}-card`;
       const showBox = async (index: number) => {

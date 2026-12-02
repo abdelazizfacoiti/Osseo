@@ -36,6 +36,11 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 
 ## Known limits
 
+- Background placement (`execution.placement: "background"`) can be turned on or off in config.json while an agent
+  is connected; the next action switches. Each agent session gets its own background display, so several agents can
+  work at once; `osseo viewer start` opens a viewer for each. On Linux every desktop action works there, including
+  reading controls (`ui.*`); apps there run as you, with your settings, and browsers use a profile kept for the
+  background display.
 - On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
   Apps and the agent's browser open there; `osseo viewer start` shows it with Pause, Resume and Stop. Reading
   controls (`ui.*`) is refused there, as on Linux; pictures and OCR work. Of key combinations only Ctrl+A, C, X, V

@@ -365,10 +365,11 @@ def safe_states(node):
 def safe_enabled(node):
     try:
         state_set = node.getState()
-        flag = getattr(pyatspi, "STATE_ENABLED", None) or getattr(pyatspi, "STATE_SENSITIVE", None)
-        if flag is None:
+        # GTK 4 reports SENSITIVE without ENABLED, so either one means the control can be used.
+        flags = [flag for flag in (getattr(pyatspi, "STATE_ENABLED", None), getattr(pyatspi, "STATE_SENSITIVE", None)) if flag is not None]
+        if not flags:
             return None
-        return bool(state_set.contains(flag))
+        return any(state_set.contains(flag) for flag in flags)
     except Exception:
         return None
 
@@ -1230,7 +1231,7 @@ async function pythonAccessibilityResult(
 
   // The long-lived worker saves the ~80 ms of starting Python and importing the accessibility library on every call.
   // It declines (undefined) when it cannot run; the per-call process below then does the work as before.
-  const worker = process.env.OSSEO_NO_PY_WORKER === "1" ? undefined : pythonWorkerFor(pythonPath, context.osseoDir);
+  const worker = process.env.OSSEO_NO_PY_WORKER === "1" ? undefined : pythonWorkerFor(pythonPath, context.osseoDir, context.env ?? process.env);
   const fast = worker === undefined || worker.disabled ? undefined : await worker.run(ACCESSIBILITY_SCRIPT, [JSON.stringify(payload)], 10_000);
   const result = fast ?? await runAccessibilityCommand(pythonPath, ["-c", ACCESSIBILITY_SCRIPT, JSON.stringify(payload)], context);
 
@@ -1294,7 +1295,8 @@ export async function getLinuxAccessibilityTree(
       ...(input.appName === undefined ? {} : { appName: input.appName }),
       ...(input.windowId === undefined ? {} : { windowId: input.windowId }),
       ...(input.pid === undefined ? {} : { pid: input.pid }),
-      maxDepth: Math.min(Math.max(input.maxDepth ?? 3, 1), 6),
+      // GTK 4 apps nest controls deeply (gnome-calculator's buttons sit 11 levels down); maxNodes bounds the work.
+      maxDepth: Math.min(Math.max(input.maxDepth ?? 3, 1), 30),
       maxNodes: Math.min(Math.max(input.maxNodes ?? 200, 1), 1000),
       includeText: input.includeText ?? true
     },
@@ -1452,7 +1454,8 @@ export async function inspectLinuxAccessibilityElement(
       ...(input.elementId === undefined ? {} : { elementId: input.elementId }),
       ...(input.query === undefined ? {} : { query: input.query }),
       ...(input.role === undefined ? {} : { role: input.role }),
-      maxDepth: 6,
+      // As deep as find: GTK 4 controls sit 10 or more levels down, and an element id from find must resolve here.
+      maxDepth: 14,
       maxNodes: 1000,
       includeText: true
     },
@@ -1502,7 +1505,8 @@ export async function invokeLinuxAccessibilityAction(
       ...(input.role === undefined ? {} : { role: input.role }),
       actionName: input.actionName,
       requireExactMatch: input.requireExactMatch ?? false,
-      maxDepth: 6,
+      // As deep as find: GTK 4 controls sit 10 or more levels down, and an element id from find must resolve here.
+      maxDepth: 14,
       maxNodes: 1000,
       includeText: true
     },
@@ -1558,7 +1562,8 @@ export async function setLinuxAccessibilityValue(
       ...(input.query === undefined ? {} : { query: input.query }),
       ...(input.role === undefined ? {} : { role: input.role }),
       value: input.value,
-      maxDepth: 6,
+      // As deep as find: GTK 4 controls sit 10 or more levels down, and an element id from find must resolve here.
+      maxDepth: 14,
       maxNodes: 1000,
       includeText: false
     },
@@ -1608,7 +1613,8 @@ export async function focusLinuxAccessibilityElement(
       ...(input.elementId === undefined ? {} : { elementId: input.elementId }),
       ...(input.query === undefined ? {} : { query: input.query }),
       ...(input.role === undefined ? {} : { role: input.role }),
-      maxDepth: 6,
+      // As deep as find: GTK 4 controls sit 10 or more levels down, and an element id from find must resolve here.
+      maxDepth: 14,
       maxNodes: 1000,
       includeText: false
     },

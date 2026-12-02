@@ -95,6 +95,10 @@ export interface LinuxAutomation {
   browser?: BrowserAutomation;
   /** Nested X display all desktop work runs on, when execution.placement is background. */
   backgroundDisplay?: string;
+  /** The background display has its own accessibility bus, so ui.* and see's accessibility list reach only its apps. */
+  backgroundAccessibility?: boolean;
+  /** Where the background display's window sits on the person's screen (guide marks are drawn there). */
+  backgroundOrigin?: () => Promise<{ x: number; y: number } | undefined>;
   /** Set when this OS has no desktop adapter; desktop-touching tools then fail with unsupported_platform. */
   unsupportedPlatform?: string;
   focusWindow(input: { windowId?: string; appName?: string; title?: string; pid?: number }): Promise<WindowFocusResult>;

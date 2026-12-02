@@ -89,15 +89,18 @@ def physical_source():
 
 
 class ViewerWindow(Gtk.Window):
-    def __init__(self, frame, agent_home, cli):
+    def __init__(self, frame, agent_home, cli, title=TITLE, offset=0):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
         self.frame = frame
         self.agent_home = agent_home
         self.cli = list(cli)
         self.pixbuf = None
         self.frame_mtime = None
-        self.set_title(TITLE)
+        self.set_title(title)
         self.set_default_size(640, 400)
+        if offset > 0:
+            # Several agents, several viewers: start each a little apart so none hides another.
+            self.move(40 + 60 * offset, 40 + 60 * offset)
         self.set_resizable(True)
         self.set_focus_on_map(False)
         self.connect("destroy", lambda *_: Gtk.main_quit())
@@ -198,10 +201,12 @@ def main():
     parser.add_argument("--agent-home", required=True)
     parser.add_argument("--node", default=None)
     parser.add_argument("--entry", default=None)
+    parser.add_argument("--title", default=TITLE)
+    parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--selftest", action="store_true")
     options = parser.parse_args()
     cli = [options.node, options.entry] if options.node and options.entry else ["osseo"]
-    window = ViewerWindow(options.frame, options.agent_home, cli)
+    window = ViewerWindow(options.frame, options.agent_home, cli, options.title[:80], max(0, min(options.offset, 8)))
     if options.selftest:
         print(json.dumps({"title": window.get_title(), "status": window.status.get_text(), "buttons": sorted(window.buttons), "hasFrame": window.pixbuf is not None}))
         return 0

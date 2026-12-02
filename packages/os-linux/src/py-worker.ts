@@ -49,7 +49,7 @@ export class PythonWorker {
   #deaths: number[] = [];
   #disabled = false;
 
-  constructor(private readonly python: string, private readonly cwd?: string) {}
+  constructor(private readonly python: string, private readonly cwd?: string, private readonly env?: NodeJS.ProcessEnv) {}
 
   get disabled(): boolean { return this.#disabled; }
 
@@ -85,7 +85,7 @@ export class PythonWorker {
 
   #start(): boolean {
     try {
-      const child = spawn(this.python, ["-u", "-c", WORKER], { stdio: ["pipe", "pipe", "ignore"], ...(this.cwd === undefined ? {} : { cwd: this.cwd }) });
+      const child = spawn(this.python, ["-u", "-c", WORKER], { stdio: ["pipe", "pipe", "ignore"], ...(this.cwd === undefined ? {} : { cwd: this.cwd }), ...(this.env === undefined ? {} : { env: this.env }) });
       this.#buffer = "";
       child.stdout!.setEncoding("utf8");
       child.stdout!.on("data", (chunk: string) => this.#receive(chunk));
@@ -146,12 +146,22 @@ export class PythonWorker {
 
 const WORKERS = new Map<string, PythonWorker>();
 
-/** One shared worker per Python and display, so a nested display never talks to the real desktop's worker. */
-export function pythonWorkerFor(python: string, cwd?: string): PythonWorker {
-  const key = `${python}\0${process.env.DISPLAY ?? ""}\0${process.env.DBUS_SESSION_BUS_ADDRESS ?? ""}\0${cwd ?? ""}`;
+/**
+ * One shared worker per Python, display and accessibility bus, so a background display (its own DISPLAY and
+ * AT_SPI_BUS_ADDRESS) never talks to the real desktop's worker. `env` is the desktop context's environment.
+ */
+export function pythonWorkerFor(python: string, cwd?: string, env: NodeJS.ProcessEnv = process.env): PythonWorker {
+  const key = `${python}\0${env.DISPLAY ?? ""}\0${env.DBUS_SESSION_BUS_ADDRESS ?? ""}\0${env.AT_SPI_BUS_ADDRESS ?? ""}\0${cwd ?? ""}`;
   let worker = WORKERS.get(key);
-  if (worker === undefined) { worker = new PythonWorker(python, cwd); WORKERS.set(key, worker); }
+  if (worker === undefined) { worker = new PythonWorker(python, cwd, env === process.env ? undefined : env); WORKERS.set(key, worker); }
   return worker;
+}
+
+/** Stops the workers that talk to one display (its background display closed). */
+export function closePythonWorkersFor(display: string): void {
+  for (const [key, worker] of WORKERS) {
+    if (key.split("\0")[1] === display) { worker.close(); WORKERS.delete(key); }
+  }
 }
 
 export function closePythonWorkers(): void {

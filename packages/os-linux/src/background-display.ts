@@ -1,5 +1,6 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants, existsSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /*
@@ -21,10 +22,12 @@ export interface BackgroundDisplayOptions {
   env?: NodeJS.ProcessEnv;
   executable?: string;
   startupTimeoutMs?: number;
+  /** Start a private accessibility bus for the display (default true). */
+  accessibility?: boolean;
 }
 
 export type BackgroundDisplayResult =
-  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void> }
+  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined> }
   | { ok: false; reason: string };
 
 export function findXephyr(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -78,5 +81,156 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
     child.once("exit", () => { clearTimeout(timer); resolve(); });
     child.kill("SIGTERM");
   });
-  return { ok: true, display, env: backgroundEnvironment(base, display), stop };
+  const env = backgroundEnvironment(base, display);
+  // An empty nested screen is pure black, and Tesseract finds no text at all in a picture that is mostly black
+  // around a window. A plain dark gray behind the windows, as a wallpaper would be, keeps OCR working.
+  const xsetroot = findOnPath("xsetroot", base);
+  if (xsetroot !== undefined) await run(xsetroot, ["-solid", "#3c3f41"], env);
+  const a11y = options.accessibility === false ? undefined : await startBackgroundAccessibility(display, env);
+  if (a11y !== undefined) {
+    // Apps there also get the private bus as their session bus. Single-instance apps (GNOME apps, Firefox) look for
+    // a running copy on the session bus and hand the start to it, which would open the window on the person's
+    // screen (or a display that is gone); on their own bus they start fresh on the background display.
+    Object.assign(env, a11yEnvironment(a11y.address), { DBUS_SESSION_BUS_ADDRESS: a11y.busAddress });
+  }
+  const stopAll = async (): Promise<void> => { await a11y?.stop(); await stop(); };
+  return { ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined, hostOrigin: () => hostWindowOrigin(child.pid, width, height, base) };
+}
+
+function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(command, args, { env, timeout: 2_000 }, (error, stdout) => resolve(error === null ? String(stdout) : undefined));
+  });
+}
+
+/**
+ * Where the nested display's picture sits on the person's screen: the top-left corner of Xephyr's own window
+ * (the one exactly the display's size) on the person's display. Undefined when it is minimized or not found.
+ * Guide marks for the background display are drawn there, so they land over the right control.
+ */
+export async function hostWindowOrigin(pid: number | undefined, width: number, height: number, env: NodeJS.ProcessEnv): Promise<{ x: number; y: number } | undefined> {
+  if (pid === undefined) return undefined;
+  const ids = (await run("xdotool", ["search", "--pid", String(pid)], env))?.split("\n").map((line) => line.trim()).filter((line) => /^\d+$/.test(line)) ?? [];
+  for (const id of ids) {
+    const info = await run("xwininfo", ["-id", id], env);
+    if (info === undefined || !/Map State:\s*IsViewable/.test(info)) continue;
+    const value = (label: string): number | undefined => { const match = new RegExp(`${label}:\\s*(-?\\d+)`).exec(info); return match === null ? undefined : Number(match[1]); };
+    if (value("Width") === width && value("Height") === height) {
+      const x = value("Absolute upper-left X");
+      const y = value("Absolute upper-left Y");
+      if (x !== undefined && y !== undefined) return { x, y };
+    }
+  }
+  return undefined;
+}
+
+/*
+ * Accessibility and the session bus for the background display. AT-SPI's bus is per login session, so apps on a
+ * nested display would join the person's own bus and a query could reach their windows. Each background display
+ * gets a private D-Bus daemon instead, which runs the AT-SPI bus launcher for that display. Every app started
+ * there and the accessibility worker get the AT-SPI address in AT_SPI_BUS_ADDRESS, and the apps use the private
+ * daemon as their session bus. The person's own session bus is not touched.
+ */
+const LAUNCHERS = ["/usr/libexec/at-spi-bus-launcher", "/usr/lib/at-spi2-core/at-spi-bus-launcher", "/usr/lib/x86_64-linux-gnu/at-spi-bus-launcher", "/usr/lib/at-spi-bus-launcher", "/usr/lib/at-spi2/at-spi-bus-launcher"];
+
+/** What apps on the background display need to talk to its private accessibility bus. */
+export function a11yEnvironment(address: string): NodeJS.ProcessEnv {
+  return {
+    AT_SPI_BUS_ADDRESS: address,
+    // GTK and Firefox read the person's accessibility switch; Qt and Chrome need theirs turned on.
+    GNOME_ACCESSIBILITY: "1",
+    QT_ACCESSIBILITY: "1",
+    QT_LINUX_ACCESSIBILITY_ALWAYS_ON: "1",
+    ACCESSIBILITY_ENABLED: "1"
+  };
+}
+
+function findOnPath(name: string, env: NodeJS.ProcessEnv): string | undefined {
+  for (const directory of (env.PATH ?? "").split(path.delimiter)) {
+    if (directory === "") continue;
+    const candidate = path.join(directory, name);
+    try { accessSync(candidate, constants.X_OK); return candidate; } catch { /* Keep looking. */ }
+  }
+  return undefined;
+}
+
+/**
+ * The private bus's configuration: a session bus listening in `directory`, whose activatable services are the
+ * person's usual session services except the desktop portal. Started on a bus that is not the GNOME session's,
+ * the portal waits about 25 s for parts of that session, and GTK 4 apps wait for the portal before showing a
+ * window; without it they start in under a second.
+ */
+function writePrivateBusConfig(directory: string, env: NodeJS.ProcessEnv): string {
+  const services = path.join(directory, "services");
+  mkdirSync(services, { mode: 0o700 });
+  const dataDirs = [env.XDG_DATA_HOME ?? path.join(env.HOME ?? os.homedir(), ".local", "share"), ...(env.XDG_DATA_DIRS ?? "/usr/local/share:/usr/share").split(":")];
+  for (const dataDir of dataDirs) {
+    if (dataDir === "") continue;
+    let names: string[];
+    try { names = readdirSync(path.join(dataDir, "dbus-1", "services")); } catch { continue; }
+    for (const name of names) {
+      if (!name.endsWith(".service") || /portal/i.test(name) || existsSync(path.join(services, name))) continue;
+      try { symlinkSync(path.join(dataDir, "dbus-1", "services", name), path.join(services, name)); } catch { /* Skip one service. */ }
+    }
+  }
+  const xml = (value: string): string => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const file = path.join(directory, "bus.conf");
+  writeFileSync(file, [
+    '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">',
+    "<busconfig>",
+    "  <type>session</type>",
+    "  <keep_umask/>",
+    `  <listen>unix:path=${xml(path.join(directory, "bus"))}</listen>`,
+    "  <auth>EXTERNAL</auth>",
+    `  <servicedir>${xml(services)}</servicedir>`,
+    '  <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy>',
+    "</busconfig>",
+    ""
+  ].join("\n"), { mode: 0o600 });
+  return file;
+}
+
+export async function startBackgroundAccessibility(display: string, env: NodeJS.ProcessEnv): Promise<{ address: string; busAddress: string; stop: () => Promise<void> } | undefined> {
+  const launcher = LAUNCHERS.find((candidate) => { try { accessSync(candidate, constants.X_OK); return true; } catch { return false; } });
+  const daemon = findOnPath("dbus-daemon", env);
+  const send = findOnPath("dbus-send", env);
+  if (launcher === undefined || daemon === undefined || send === undefined) return undefined;
+  let directory: string;
+  try { directory = mkdtempSync(path.join(os.tmpdir(), "osseo-a11y-")); } catch { return undefined; }
+  const busAddress = `unix:path=${path.join(directory, "bus")}`;
+  const configFile = writePrivateBusConfig(directory, env);
+  const children: ChildProcess[] = [];
+  const stop = async (): Promise<void> => {
+    for (const child of children.reverse()) {
+      if (child.exitCode !== null || child.signalCode !== null) continue;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 1_500);
+        child.once("exit", () => { clearTimeout(timer); resolve(); });
+        child.kill("SIGTERM");
+      });
+    }
+    try { rmSync(directory, { recursive: true, force: true }); } catch { /* Already gone. */ }
+  };
+  try {
+    children.push(spawn(daemon, [`--config-file=${configFile}`, "--nofork", "--nopidfile"], { stdio: "ignore", env }));
+    for (let i = 0; i < 40 && !existsSync(path.join(directory, "bus")); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!existsSync(path.join(directory, "bus"))) { await stop(); return undefined; }
+    const privateEnv = { ...env, DISPLAY: display, DBUS_SESSION_BUS_ADDRESS: busAddress };
+    children.push(spawn(launcher, ["--launch-immediately"], { stdio: "ignore", env: privateEnv }));
+    let address: string | undefined;
+    for (let i = 0; i < 30 && address === undefined; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      address = await new Promise<string | undefined>((resolve) => {
+        execFile(send, [`--bus=${busAddress}`, "--print-reply=literal", "--dest=org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus.GetAddress"], { env: privateEnv, timeout: 1_000 }, (error, stdout) => {
+          const value = String(stdout ?? "").trim();
+          resolve(error === null && value.startsWith("unix:") ? value : undefined);
+        });
+      });
+    }
+    if (address === undefined) { await stop(); return undefined; }
+    return { address, busAddress, stop };
+  } catch {
+    await stop();
+    return undefined;
+  }
 }

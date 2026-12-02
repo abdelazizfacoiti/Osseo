@@ -482,9 +482,9 @@ async function executeGoverned(
   if (context.linux?.unsupportedPlatform !== undefined && (DESKTOP_FAMILIES.has(tool.name.split(".", 1)[0] ?? "") || tool.name === "vision.find_text_on_screen")) {
     return toolFailure({ tool: tool.name, riskLevel: tool.riskLevel, error: { code: "unsupported_platform", message: context.linux.unsupportedPlatform }, observations: ["No action was executed.", "File, shell, task, workflow, memory, and handoff tools still work on this machine."] });
   }
-  if (context.linux?.backgroundDisplay !== undefined && tool.name.startsWith("ui.")) {
-    // AT-SPI is one session-wide bus, so ui.* would reach the person's real apps.
-    const message = "ui.* tools are unavailable in background placement because they would reach apps on the real desktop. Use screenshots and desktop input on the nested display.";
+  if (context.linux?.backgroundDisplay !== undefined && context.linux.backgroundAccessibility !== true && tool.name.startsWith("ui.")) {
+    // Without the background display's own accessibility bus, ui.* would reach the person's real apps on theirs.
+    const message = "ui.* tools are unavailable in this background placement: its private accessibility bus could not start (needs at-spi2-core and dbus). Use see, which reads the picture.";
     return toolFailure({ tool: tool.name, riskLevel: tool.riskLevel, error: { code: "unsupported_in_background", message }, observations: ["No action was executed."] });
   }
   if (HANDOFF_BLOCKED_TOOLS.has(tool.name)) {

@@ -155,8 +155,8 @@ export function chromeSpawnOptions(headless: boolean, env: NodeJS.ProcessEnv): {
   return { stdio: "ignore", env, ...(headless ? { windowsHide: true as const } : {}) };
 }
 
-export function browserProfileDir(osseoDir: string): string {
-  return path.join(osseoDir, "browser", "profiles", "agent");
+export function browserProfileDir(osseoDir: string, profileName = "agent"): string {
+  return path.join(osseoDir, "browser", "profiles", profileName);
 }
 
 const SNAPSHOT_SCRIPT = `(max) => {
@@ -245,8 +245,12 @@ export class BrowserSession implements BrowserAutomation {
   readonly #launch: ((executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }) | undefined;
   #launchedPid: number | undefined;
 
-  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string } }) {
+  /** Profile folder name under browser/profiles: "agent", or a background display's own profile. */
+  readonly #profileName: string;
+
+  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }; profileName?: string }) {
     this.#launch = options.launch;
+    this.#profileName = options.profileName ?? "agent";
     this.#platform = options.platform ?? process.platform;
     this.#osseoDir = options.osseoDir;
     this.#env = options.env ?? process.env;
@@ -257,7 +261,7 @@ export class BrowserSession implements BrowserAutomation {
     if (this.#connection !== undefined && !this.#connection.closed && this.#sessionId !== undefined) return { ok: true };
     this.#reset();
     if (this.#executable === undefined) return { ok: false, reason: "No Chrome or Chromium executable was found on PATH." };
-    const profile = browserProfileDir(this.#osseoDir);
+    const profile = browserProfileDir(this.#osseoDir, this.#profileName);
     await mkdir(profile, { recursive: true, mode: 0o700 });
     const attached = await this.#attachToRunning(profile);
     if (attached) return { ok: true };
@@ -729,13 +733,26 @@ export class BrowserSession implements BrowserAutomation {
 const SESSIONS = new Map<string, BrowserSession>();
 
 /** One browser per Osseo home, shared by every server in this process. */
-export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }): BrowserSession {
-  let session = SESSIONS.get(osseoDir);
+/**
+ * One agent browser per home and profile. A background display passes its own profile name, so its Chrome runs
+ * there and never joins (or opens a tab in) a Chrome on the person's screen or another agent's display.
+ */
+export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }, profileName = "agent"): BrowserSession {
+  const key = `${osseoDir}\0${profileName}`;
+  let session = SESSIONS.get(key);
   if (session === undefined) {
-    session = new BrowserSession({ osseoDir, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }) });
-    SESSIONS.set(osseoDir, session);
+    session = new BrowserSession({ osseoDir, profileName, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }) });
+    SESSIONS.set(key, session);
   }
   return session;
+}
+
+/** Closes and forgets one profile's browser (its background display is going away). */
+export async function closeBrowserSession(osseoDir: string, profileName: string): Promise<void> {
+  const key = `${osseoDir}\0${profileName}`;
+  const session = SESSIONS.get(key);
+  SESSIONS.delete(key);
+  await session?.close().catch(() => undefined);
 }
 
 export async function closeAllBrowserSessions(): Promise<void> {

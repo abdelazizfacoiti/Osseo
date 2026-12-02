@@ -109,7 +109,8 @@ try {
   const viewer = (...args) => execFileSync(process.execPath, [CLI, "viewer", ...args], { env, encoding: "utf8" });
   const started = viewer("start");
   check("viewer start opens the viewer", started.includes('"running": true'), started);
-  const frame = path.join(home, "run", "viewer", "frame.png");
+  const desk = JSON.parse(readFileSync(path.join(home, "run", "background-display.json"), "utf8")).display;
+  const frame = path.join(home, "run", "viewer", desk.replace(/[^A-Za-z0-9-]/g, ""), "frame.png");
   for (let i = 0; i < 30 && !existsSync(frame); i += 1) await sleep(500);
   check("the viewer shows pictures of the hidden desktop", existsSync(frame) && readFileSync(frame).subarray(1, 4).toString() === "PNG");
   let shown = false;

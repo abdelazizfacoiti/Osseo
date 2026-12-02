@@ -1,5 +1,5 @@
 import { triggerReplay } from "./replay-trigger.js";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { ensurePrivateDirectory } from "@osseo/core";
 import { createScreenTools } from "./tools/screen.js";
 import { createGuideTools } from "./tools/guide.js";
@@ -11,17 +11,36 @@ import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
-/** run/background-display.json holds {"display": ":N"} while a background display is up; removed when it is not. */
-async function writeBackgroundDisplayInfo(osseoDir: string, display: string | undefined): Promise<void> {
-  const file = path.join(osseoDir, "run", "background-display.json");
-  if (display === undefined) {
-    await rm(file, { force: true });
+/**
+ * Background display records. Each session with a background display writes run/background-displays/<session>.json
+ * ({"display": ":N", "sessionId"}), so several agents can each work on their own display and the viewer can show
+ * them all. run/background-display.json names the newest one, for older viewers; it moves to another session's
+ * display when this one closes, and is removed when none is left.
+ */
+async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined): Promise<void> {
+  const directory = path.join(osseoDir, "run", "background-displays");
+  const own = path.join(directory, `${sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120)}.json`);
+  const latest = path.join(osseoDir, "run", "background-display.json");
+  const write = async (file: string, value: unknown): Promise<void> => {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.tmp-${process.pid}`;
+    await writeFile(temporary, `${JSON.stringify(value)}\n`, { encoding: "utf8", mode: 0o600 });
+    await rename(temporary, file);
+  };
+  if (display !== undefined) {
+    await write(own, { display, sessionId });
+    await write(latest, { display });
     return;
   }
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.tmp-${process.pid}`;
-  await writeFile(temporary, `${JSON.stringify({ display })}\n`, { encoding: "utf8", mode: 0o600 });
-  await rename(temporary, file);
+  await rm(own, { force: true });
+  const others = await readdir(directory).catch(() => [] as string[]);
+  for (const name of others.filter((entry) => entry.endsWith(".json"))) {
+    try {
+      const other = JSON.parse(await readFile(path.join(directory, name), "utf8")) as { display?: unknown };
+      if (typeof other.display === "string") { await write(latest, { display: other.display }); return; }
+    } catch { /* A record being written; try the next. */ }
+  }
+  await rm(latest, { force: true });
 }
 import os from "node:os";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -102,6 +121,9 @@ import {
   analyzeLinuxImage,
   readUserIdleMs,
   getBrowserSession,
+  closeBrowserSession,
+  closePythonWorkersFor,
+  openLinuxAppInBackground,
   startBackgroundDisplay,
   PortalSession,
   createPortalDesktop,
@@ -297,28 +319,52 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   await ensurePrivateDirectory(config.osseoDir).catch(() => undefined);
   // The commented default policy.toml, written once and never over an existing file.
   await ensurePolicyFile(config.osseoDir).catch(() => undefined);
-  // Background placement: all desktop work happens on a nested display. If it
-  // cannot start, fail loudly: quietly acting on the person's screen is what
-  // they asked to avoid.
+  const sessionId = options.sessionId ?? createSessionId();
+  // Background placement: all desktop work happens on a nested display (Linux) or a hidden desktop (Windows).
+  // If it cannot start, fail loudly: quietly acting on the person's screen is what they asked to avoid. The
+  // placement is read again before each call (syncPlacement below), so changing it in config.json takes effect
+  // in a running session without a restart.
   let backgroundDisplay: Extract<Awaited<ReturnType<typeof startBackgroundDisplay>>, { ok: true }> | undefined;
-  // On Windows the background is a hidden desktop in the person's own session (os-windows/hidden-desktop.ts).
   let hiddenDesktop: HiddenDesktop | undefined;
-  if (config.execution?.placement === "background" && options.linux === undefined && process.platform === "win32") {
-    try {
-      hiddenDesktop = createHiddenDesktop();
-    } catch (error) {
-      throw new Error(`background_display_unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  // Desktop commands read env from this object on every call, so switching placement only changes it.
+  const desktopContext: { osseoDir: string; env?: NodeJS.ProcessEnv } = { osseoDir: config.osseoDir };
+  const backgroundProfile = (): string => `agent-background-${(backgroundDisplay?.display ?? hiddenDesktop?.name ?? "").replace(/[^A-Za-z0-9-]/g, "")}`;
+  const startBackground = async (): Promise<void> => {
+    if (options.linux !== undefined) return;
+    if (process.platform === "win32") {
+      try {
+        hiddenDesktop = createHiddenDesktop();
+      } catch (error) {
+        throw new Error(`background_display_unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      await writeBackgroundRecord(config.osseoDir, sessionId, hiddenDesktop.name).catch(() => undefined);
+      return;
     }
-    await writeBackgroundDisplayInfo(config.osseoDir, hiddenDesktop.name).catch(() => undefined);
-  } else if (config.execution?.placement === "background" && options.linux === undefined) {
     const started = await startBackgroundDisplay();
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;
+    desktopContext.env = started.env;
     // The viewer reads this to find the display; it holds only the display name.
-    await writeBackgroundDisplayInfo(config.osseoDir, started.display).catch(() => undefined);
-  }
-  const desktopContext = { osseoDir: config.osseoDir, ...(backgroundDisplay === undefined ? {} : { env: backgroundDisplay.env }) };
-  const sessionId = options.sessionId ?? createSessionId();
+    await writeBackgroundRecord(config.osseoDir, sessionId, started.display).catch(() => undefined);
+  };
+  const stopBackground = async (): Promise<void> => {
+    if (backgroundDisplay === undefined && hiddenDesktop === undefined) return;
+    await closeBrowserSession(config.osseoDir, backgroundProfile());
+    if (backgroundDisplay !== undefined) {
+      const display = backgroundDisplay;
+      backgroundDisplay = undefined;
+      delete desktopContext.env;
+      closePythonWorkersFor(display.display);
+      await display.stop().catch(() => undefined);
+    }
+    if (hiddenDesktop !== undefined) {
+      const hidden = hiddenDesktop;
+      hiddenDesktop = undefined;
+      hidden.close();
+    }
+    await writeBackgroundRecord(config.osseoDir, sessionId, undefined).catch(() => undefined);
+  };
+  if (config.execution?.placement === "background") await startBackground();
   const registry = options.registry ?? createBaseCapabilityRegistry();
   const logger = options.logger ?? new JsonlAuditLogger(config.logFile);
   const failureLog = new JsonlFailureLog(failureLogPath(config.logFile));
@@ -448,15 +494,24 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (config.overlay?.frame === "always" && process.env.NODE_ENV !== "test" && options.linux === undefined) void actionOverlay.startFrame().catch(() => undefined);
   }
   const platformReport = describeDesktopPlatform();
-  const baseLinux: LinuxAutomation =
-    options.linux ?? {
+  // On Windows the desktop methods come from the PowerShell helper; files, shell and the browser stay as they are.
+  const windowsHelper = options.linux === undefined && platformReport.os === "windows" ? new WindowsHelperProcess({ osseoDir: config.osseoDir }) : undefined;
+  // Opt-in (OSSEO_WAYLAND_PORTAL=1) on a Wayland session: input and screenshots go through the RemoteDesktop and
+  // ScreenCast portals after one consent, whenever no background display is in use. Tests that inject linux skip it.
+  const waylandPortal = options.linux === undefined && windowsHelper === undefined && shouldUseWaylandPortal(process.env)
+    ? new PortalSession()
+    : undefined;
+  /** The desktop for the current placement. Rebuilt when the placement changes (syncPlacement). */
+  const makeLinux = (): LinuxAutomation => {
+    if (options.linux !== undefined) return options.linux;
+    const baseLinux: LinuxAutomation = {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
-      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name } : { backgroundDisplay: backgroundDisplay.display }),
+      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
       getSystemInfo: () => getLinuxSystemInfo(config, registry),
       checkDependency: (input) => checkLinuxDependency(input),
       detectApp: (input) => detectLinuxApp(input, policy, desktopContext),
       listInstalledApps: (input) => listInstalledLinuxApps(input),
-      openApp: (input) => openLinuxApp(input, policy, desktopContext),
+      openApp: (input) => backgroundDisplay === undefined ? openLinuxApp(input, policy, desktopContext) : openLinuxAppInBackground(input, policy, desktopContext, backgroundProfile()),
       openUrl: (input) => openLinuxUrl(input, desktopContext),
       getAppStrategy: (input) => getLinuxAppStrategy(input, policy),
       runSafeCommand: (input) => runSafeLinuxCommand(input),
@@ -481,7 +536,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       getClipboard: () => getLinuxClipboard(desktopContext),
       // In a nested display nobody is competing for the cursor, so there is nothing to yield to.
       ...(config.execution?.yieldToUser === false || backgroundDisplay !== undefined || hiddenDesktop !== undefined ? {} : { userIdleMs: () => readUserIdleMs() }),
-      browser: getBrowserSession(config.osseoDir, backgroundDisplay?.env, hiddenDesktop === undefined ? undefined : (executable, args) => hiddenDesktop!.launch(launchCommand(executable, args))),
+      browser: backgroundDisplay === undefined && hiddenDesktop === undefined
+        ? getBrowserSession(config.osseoDir)
+        : getBrowserSession(config.osseoDir, backgroundDisplay?.env, hiddenDesktop === undefined ? undefined : ((desk) => (executable: string, args: string[]) => desk.launch(launchCommand(executable, args)))(hiddenDesktop), backgroundProfile()),
       focusWindow: (input) => focusLinuxWindow(input, desktopContext),
       hotkey: (input) => sendLinuxHotkey(input, desktopContext),
       typeText: (input, options) => typeLinuxText(input, desktopContext, options),
@@ -500,17 +557,10 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       focusAccessibilityElement: (input) =>
         focusLinuxAccessibilityElement(input, desktopContext)
     };
-  // On Windows the desktop methods come from the PowerShell helper; files, shell and the browser stay as they are.
-  const windowsHelper = options.linux === undefined && platformReport.os === "windows" ? new WindowsHelperProcess({ osseoDir: config.osseoDir }) : undefined;
-  // Opt-in (OSSEO_WAYLAND_PORTAL=1) on a Wayland session, when no background display is in use: input and
-  // screenshots go through the RemoteDesktop and ScreenCast portals after one consent. Tests that inject linux skip it.
-  const waylandPortal = options.linux === undefined && windowsHelper === undefined && backgroundDisplay === undefined && shouldUseWaylandPortal(process.env)
-    ? new PortalSession()
-    : undefined;
-  const linux: LinuxAutomation = windowsHelper !== undefined
-    // xdg-open does not exist on Windows: the default browser opens through the shell's own handler.
-    ? windowsAutomation(baseLinux, windowsHelper, hiddenDesktop)
-    : waylandPortal === undefined ? baseLinux : { ...baseLinux, ...createPortalDesktop(waylandPortal) };
+    if (windowsHelper !== undefined) return windowsAutomation(baseLinux, windowsHelper, hiddenDesktop);
+    return waylandPortal === undefined || backgroundDisplay !== undefined ? baseLinux : { ...baseLinux, ...createPortalDesktop(waylandPortal) };
+  };
+  const linux = makeLinux();
   const serverModulePath = fileURLToPath(import.meta.url);
   const runtime = {
     version: SERVER_VERSION,
@@ -550,6 +600,38 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     captureFrameInset: config.overlay?.frame === "always" && windowsHelper === undefined ? OVERLAY_FRAME_THICKNESS : 0,
     linux,
     runtime
+  };
+  // config.json is read again at most once a second; a changed execution.placement switches this session's desktop
+  // before the next call runs. One switch at a time; calls that arrive meanwhile wait for it.
+  let placementChecked = 0;
+  let placementSwitch: Promise<string | undefined> | undefined;
+  const syncPlacement = async (): Promise<string | undefined> => {
+    if (options.linux !== undefined || options.config !== undefined) return undefined;
+    if (placementSwitch !== undefined) { await placementSwitch.catch(() => undefined); return undefined; }
+    if (Date.now() - placementChecked < 1_000) return undefined;
+    placementChecked = Date.now();
+    placementSwitch = (async () => {
+      let wanted: "background" | "foreground";
+      try { wanted = (await loadOsseoConfig()).execution?.placement === "background" ? "background" : "foreground"; } catch { return undefined; }
+      const current = backgroundDisplay !== undefined || hiddenDesktop !== undefined ? "background" : "foreground";
+      if (wanted === current) return undefined;
+      await context.linux.browser?.close().catch(() => undefined);
+      if (wanted === "background") {
+        try {
+          await startBackground();
+        } catch (error) {
+          return `Placement is set to background in config.json, but the background display could not start (${error instanceof Error ? error.message : String(error)}); this call ran on the person's screen.`;
+        }
+      } else {
+        await stopBackground();
+      }
+      context.linux = makeLinux();
+      const where = backgroundDisplay?.display ?? hiddenDesktop?.name;
+      return wanted === "background"
+        ? `Placement changed to background: work now happens on a separate display (${where ?? "background"}) the person can watch with osseo viewer start. Apps opened before are still on the person's screen.`
+        : "Placement changed to foreground: work now happens on the person's screen. The background display was closed.";
+    })();
+    try { return await placementSwitch; } finally { placementSwitch = undefined; }
   };
   const tools = [
     ...createSystemTools(),
@@ -665,7 +747,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       attentionChime?.stop();
       if (hostAttention !== undefined) await hostAttention.resolveConfirmation();
     }
+    const placementNote = await syncPlacement();
     const result = await runTool(tool, rawInput, context);
+    if (placementNote !== undefined) result.observations = [placementNote, ...result.observations];
     // Hidden tools stay callable. Name the tool to use instead, once.
     if (toolProfile === "desktop" && !isDefaultTool(tool.name)) result.observations = [...result.observations, hiddenToolHint(tool.name)];
     if (result.error?.code === "confirmation_required") {
@@ -717,16 +801,11 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await approvalOverlay?.close();
       await context.linux.browser?.close().catch(() => undefined);
       await waylandPortal?.close().catch(() => undefined);
-      await backgroundDisplay?.stop().catch(() => undefined);
-      if (backgroundDisplay !== undefined) await writeBackgroundDisplayInfo(config.osseoDir, undefined).catch(() => undefined);
+      await stopBackground().catch(() => undefined);
       await actionOverlay.close();
       await actionTimeline?.close();
       await overlay.close();
       windowsHelper?.close();
-      if (hiddenDesktop !== undefined) {
-        hiddenDesktop.close();
-        await writeBackgroundDisplayInfo(config.osseoDir, undefined).catch(() => undefined);
-      }
       if (process.env.NODE_ENV !== "test") sweepOrphanedOverlayRenderers();
     })();
     return await resourceClosePromise;
