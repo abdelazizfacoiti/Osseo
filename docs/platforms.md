@@ -54,4 +54,6 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 - Windows does not let a normal process send input to an administrator window; UAC prompts and the lock screen are
   for the person.
 
+Windows background placement gaps still open: [notes/windows-background-gaps.md](notes/windows-background-gaps.md).
+
 Engineering detail on the Windows port and session types: [notes/windows-port.md](notes/windows-port.md).
