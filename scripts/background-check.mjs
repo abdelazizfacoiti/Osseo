@@ -75,6 +75,11 @@ try {
   const switched = await a("windows");
   check("changing config.json switches the running session to background", switched.ok === true && (switched.observations ?? []).some((line) => /Placement changed to background/.test(line)) && records().length === 1, why(switched));
   const displayA = records()[0];
+  const hostState = (display) => { try { const id = execFileSync("xdotool", ["search", "--name", `^Osseo background desktop ${display}$`], { encoding: "utf8" }).trim().split("\n")[0]; return execFileSync("xprop", ["-id", id, "_NET_WM_STATE"], { encoding: "utf8" }); } catch { return "missing"; } };
+  check("the background display's own window stays hidden (minimized, out of the dock)", /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)) && /SKIP_TASKBAR/.test(hostState(displayA)), hostState(displayA));
+  let autoViewer = false;
+  for (let i = 0; i < 20 && !autoViewer; i += 1) { await sleep(300); autoViewer = realTitles().includes("Osseo agents"); }
+  check("the Osseo agents window opens by itself", autoViewer, JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
 
   const opened = await a("open", { app: "gnome-calculator" });
   check("an app opens on the background display and gets the keyboard", opened.ok === true && /has the keyboard/.test(opened.data?.reason ?? ""), why(opened));
@@ -138,8 +143,11 @@ try {
   const focused = await a("windows", { focus: calc?.windowId });
   check("windows focus switches between the background apps", focused.ok === true, why(focused));
   const guide = await a("guide.show", { steps: [{ label: "7", role: "push button", text: "Press seven" }] });
-  check("guide.show marks a control of the background display over its window on the person's screen", guide.ok === true || guide.error?.code === "background_display_hidden", why(guide));
+  const guideState = hostState(displayA);
+  check("guide.show brings the agent's desktop forward and marks the control on it", guide.ok === true && !/_NET_WM_STATE_HIDDEN/.test(guideState), `${guideState} ${why(guide)}`);
   await a("guide.clear", {});
+  await sleep(500);
+  check("guide.clear hides the agent's desktop again", /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)), hostState(displayA));
 
   const web = await a("open", { url: pathToFileURL(page).href });
   check("the agent's browser opens a page in the background", web.ok === true, why(web));
@@ -166,11 +174,19 @@ try {
   const [aKey, bKey] = await Promise.all([a("key", { keys: "Escape" }), b("key", { sequence: ["2", "plus", "2", "Return"] })]);
   check("both agents act at the same time", aKey.ok === true && bKey.ok === true, `${why(aKey)} ${why(bKey)}`);
 
-  // One window for every agent: a tile per display, pictured by one frame loop.
-  const viewer = JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "start"], { env, encoding: "utf8" }));
+  // One window for every agent (opened by the first agent's server): a tile per display, pictured by one frame loop.
+  const viewer = JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "status"], { env, encoding: "utf8" }));
+  const activity = readdirSync(path.join(home, "run", "background-displays")).map((name) => JSON.parse(readFileSync(path.join(home, "run", "background-displays", name), "utf8")).activity?.label);
+  check("each agent's last action is recorded for its tile (a short label)", activity.length === 2 && activity.every((label) => typeof label === "string" && label.length > 0 && label.length <= 200), JSON.stringify(activity));
+  const shown = await (async () => { try { return JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "show", "--display", displayA], { env, encoding: "utf8" })); } catch (error) { return { error: String(error.stdout ?? error) }; } })();
+  await sleep(500);
+  const shownState = hostState(displayA);
+  try { execFileSync(process.execPath, [CLI, "viewer", "hide", "--display", displayA], { env }); } catch { /* checked below */ }
+  await sleep(500);
+  check("Take control shows the agent's desktop and hides it again", shown.shown === true && !/_NET_WM_STATE_HIDDEN/.test(shownState) && /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)), `${JSON.stringify(shown)} ${shownState}`);
   const pictures = () => displays.filter((display) => existsSync(path.join(home, "run", "viewer", display.replace(/[^A-Za-z0-9-]/g, ""), "frame.png")));
   for (let i = 0; i < 20 && pictures().length < displays.length; i += 1) await sleep(500);
-  check("viewer start opens one window for every agent", viewer.running === true && realTitles().includes("Osseo agents") && !realTitles().some((title) => /^Osseo viewer /.test(title)), JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
+  check("one window shows every agent", viewer.running === true && (viewer.viewers ?? []).length === 1 && viewer.display === "all" && realTitles().includes("Osseo agents"), JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
   check("that window gets a picture of each agent's display", pictures().length === displays.length, JSON.stringify(pictures()));
   execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
   await sleep(1_500);

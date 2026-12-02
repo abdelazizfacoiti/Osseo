@@ -40,7 +40,7 @@ const overlaySchema = z.object({
   targetRingDurationMs: z.number().int().min(200).max(2_000).optional(),
   pillAutoHideMs: z.number().int().min(0).max(30_000).optional()
 }).strict();
-const executionSchema = z.object({ placement: z.enum(["foreground", "background"]).optional(), yieldToUser: z.boolean().optional(), maxActionsPerTask: z.number().int().min(0).max(100_000).optional() }).strict();
+const executionSchema = z.object({ placement: z.enum(["foreground", "background"]).optional(), backgroundWindow: z.enum(["hidden", "visible"]).optional(), backgroundViewer: z.boolean().optional(), yieldToUser: z.boolean().optional(), maxActionsPerTask: z.number().int().min(0).max(100_000).optional() }).strict();
 const speechSchema = z.object({
   enabled: z.boolean().optional(),
   providerPreference: z.array(z.enum(["espeak-ng", "piper", "speech-dispatcher"])).min(1).max(3).optional(),
@@ -176,7 +176,8 @@ export async function loadOsseoConfig(options: LoadConfigOptions = {}): Promise<
     pillAutoHideMs: fileConfig.overlay?.pillAutoHideMs ?? 30_000
   };
   const placement = z.enum(["foreground", "background"]).parse(env.OSSEO_EXECUTION_PLACEMENT ?? fileConfig.execution?.placement ?? "foreground");
-  const execution = { placement, yieldToUser: fileConfig.execution?.yieldToUser ?? true, maxActionsPerTask: fileConfig.execution?.maxActionsPerTask ?? 500 };
+  // Background placement: each display's own window stays hidden and one viewer shows every agent (default).
+  const execution = { placement, backgroundWindow: fileConfig.execution?.backgroundWindow ?? "hidden", backgroundViewer: fileConfig.execution?.backgroundViewer ?? true, yieldToUser: fileConfig.execution?.yieldToUser ?? true, maxActionsPerTask: fileConfig.execution?.maxActionsPerTask ?? 500 };
   const speech = {
     enabled: fileConfig.speech?.enabled ?? true,
     providerPreference: fileConfig.speech?.providerPreference ?? ["espeak-ng", "piper", "speech-dispatcher"] as Array<"espeak-ng" | "piper" | "speech-dispatcher">,

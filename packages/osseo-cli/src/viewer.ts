@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { captureDisplayFrame, isValidDisplay } from "@osseo/os-linux";
+import { captureDisplayFrame, hideHostWindow, isValidDisplay, showHostWindow } from "@osseo/os-linux";
 import { parseFlags } from "./flags.js";
 import { WINDOWS_VIEWER_SCRIPT } from "@osseo/app-overlay";
 import { createHiddenDesktop, HIDDEN_DESKTOP_NAME } from "@osseo/os-windows";
@@ -175,6 +175,15 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     return { ok: true, command: "viewer status", data: record === undefined ? { running: false, viewers: [] } : { running: true, pid: record.pid, display: record.display, startedAt: record.startedAt, viewers: records.map((one) => ({ pid: one.pid, display: one.display, startedAt: one.startedAt })) } };
   }
 
+  if (action === "show" || action === "hide") {
+    // `show`: bring one agent's background desktop in front of the person so they can use it themselves (the
+    // viewer's Take control); `hide`: put it away again. Only displays an Osseo server recorded.
+    const display = parsed.values.get("display") ?? "";
+    if (!isValidDisplay(display) || !(await recordedDisplays(agentHome)).includes(display)) return fail(`viewer ${action}`, "unknown_display: not a background display Osseo started");
+    const done = action === "show" ? await showHostWindow(display, deps.env ?? process.env) : await hideHostWindow(display, deps.env ?? process.env);
+    return done ? { ok: true, command: `viewer ${action}`, data: { display, shown: action === "show" } } : fail(`viewer ${action}`, "window_not_found");
+  }
+
   if (action === "guide-click") {
     // Internal, run by the viewer on a real click on its picture: where on the hidden desktop the person clicked.
     const desktop = parsed.values.get("desktop") ?? "";
@@ -194,7 +203,7 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     return await frameLoop(agentHome, parsed.values.get("display"), Number(parsed.values.get("viewer-pid")), alive);
   }
 
-  return fail("viewer", "usage: osseo viewer start [--display :N] [--separate] | stop | status");
+  return fail("viewer", "usage: osseo viewer start [--display :N] [--separate] | show|hide --display :N | stop | status");
 }
 
 /** Linux: one window for every agent's display, and one frame loop that pictures each recorded display. */

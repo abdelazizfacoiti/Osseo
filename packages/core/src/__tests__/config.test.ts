@@ -218,7 +218,7 @@ describe("loadOsseoConfig", () => {
   it("defaults execution placement to foreground", async () => {
     const homeDir = await mkdtemp(path.join(os.tmpdir(), "osseo-config-placement-"));
     const config = await loadOsseoConfig({ env: {}, homeDir });
-    expect(config.execution).toEqual({ placement: "foreground", yieldToUser: true, maxActionsPerTask: 500 });
+    expect(config.execution).toEqual({ placement: "foreground", backgroundWindow: "hidden", backgroundViewer: true, yieldToUser: true, maxActionsPerTask: 500 });
   });
 
   it("allows background execution placement from file and environment", async () => {
@@ -227,9 +227,9 @@ describe("loadOsseoConfig", () => {
     await mkdir(osseoDir, { recursive: true });
     await writeFile(path.join(osseoDir, "config.json"), JSON.stringify({ execution: { placement: "background" } }), "utf8");
     const fromFile = await loadOsseoConfig({ env: {}, homeDir, configPath: path.join(osseoDir, "config.json") });
-    expect(fromFile.execution).toEqual({ placement: "background", yieldToUser: true, maxActionsPerTask: 500 });
+    expect(fromFile.execution).toEqual({ placement: "background", backgroundWindow: "hidden", backgroundViewer: true, yieldToUser: true, maxActionsPerTask: 500 });
     const fromEnv = await loadOsseoConfig({ env: { OSSEO_EXECUTION_PLACEMENT: "foreground" }, homeDir, configPath: path.join(osseoDir, "config.json") });
-    expect(fromEnv.execution).toEqual({ placement: "foreground", yieldToUser: true, maxActionsPerTask: 500 });
+    expect(fromEnv.execution).toEqual({ placement: "foreground", backgroundWindow: "hidden", backgroundViewer: true, yieldToUser: true, maxActionsPerTask: 500 });
   });
 
   describe("replay", () => {

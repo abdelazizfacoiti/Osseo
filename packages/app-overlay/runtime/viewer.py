@@ -99,7 +99,12 @@ def slot_of(display):
 
 def recorded_displays(agent_home):
     """The displays the servers recorded, oldest session first. Reading only."""
-    found = []
+    return list(recorded_agents(agent_home))
+
+
+def recorded_agents(agent_home):
+    """{display: activity} for every recorded display; activity is the agent's last action ({label, outcome, at}) or None."""
+    found = {}
     folder = os.path.join(run_dir(agent_home), "background-displays")
     try:
         names = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
@@ -108,12 +113,29 @@ def recorded_displays(agent_home):
     for name in names:
         try:
             with open(os.path.join(folder, name), encoding="utf-8") as handle:
-                display = json.load(handle).get("display")
+                record = json.load(handle)
+            display = record.get("display")
+            activity = record.get("activity")
             if isinstance(display, str) and display not in found:
-                found.append(display)
+                found[display] = activity if isinstance(activity, dict) else None
         except (OSError, ValueError, AttributeError):
             pass
     return found
+
+
+def activity_words(activity):
+    """The line under a tile: the agent's last action, or that it waits for the person."""
+    if not activity:
+        return "Starting"
+    label = str(activity.get("label") or "Working")[:60]
+    outcome = activity.get("outcome")
+    if outcome == "waiting":
+        return f"Waiting for you: {label}"
+    if outcome == "failed":
+        return f"{label} (failed)"
+    if outcome == "running":
+        return f"{label}..."
+    return label
 
 
 def grid_layout(count, width, height, gap=8, label=18):
@@ -149,6 +171,8 @@ class ViewerWindow(Gtk.Window):
         # Grid mode: frames_root/<slot>/frame.png for every recorded display; `zoomed` is the display shown whole.
         self.frames_root = frames_root
         self.tiles = []
+        self.activities = {}
+        self.controlled = set()
         self.pictures = {}
         self.zoomed = None
         self.tile_rects = []
@@ -188,6 +212,13 @@ class ViewerWindow(Gtk.Window):
         self.back.connect("clicked", lambda *_: self.zoom(None))
         self.back.set_no_show_all(True)
         row.pack_start(self.back, False, False, 0)
+        # Take control: the agent's own desktop comes in front of the person to use directly; pressed again, it hides.
+        self.take = Gtk.Button(label="Take control")
+        self.take.set_can_focus(False)
+        self.take.set_focus_on_click(False)
+        self.take.connect("clicked", self.on_take)
+        self.take.set_no_show_all(True)
+        row.pack_start(self.take, False, False, 0)
         for key, label in (("pause", "Pause all"), ("resume", "Resume all"), ("stop", "Stop all")) if frames_root else (("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop")):
             button = Gtk.Button(label=label)
             # Keyboard activation (focus + space/enter) must not work; only a pointer click does.
@@ -210,8 +241,28 @@ class ViewerWindow(Gtk.Window):
         self.refresh()
         return True
 
+    def on_take(self, _button):
+        if self.zoomed is None or not pointer_activated() or synthetic_source():
+            return
+        showing = self.zoomed not in self.controlled
+        env = dict(os.environ)
+        env["OSSEO_HOME"] = self.agent_home
+        try:
+            subprocess.Popen(self.cli + ["viewer", "show" if showing else "hide", "--display", self.zoomed], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        if showing:
+            self.controlled.add(self.zoomed)
+        else:
+            self.controlled.discard(self.zoomed)
+        self.take.set_label("Hide its window" if showing else "Take control")
+
     def load_grid(self):
-        displays = recorded_displays(self.agent_home)
+        agents = recorded_agents(self.agent_home)
+        if agents != self.activities:
+            self.activities = agents
+            self.area.queue_draw()
+        displays = list(agents)
         if displays != self.tiles:
             self.tiles = displays
             self.pictures = {display: self.pictures.get(display) for display in displays}
@@ -238,8 +289,11 @@ class ViewerWindow(Gtk.Window):
         self.zoomed = display
         if display is None:
             self.back.hide()
+            self.take.hide()
         else:
             self.back.show()
+            self.take.set_label("Hide its window" if display in self.controlled else "Take control")
+            self.take.show()
         self.refresh()
         self.area.queue_draw()
 
@@ -276,10 +330,12 @@ class ViewerWindow(Gtk.Window):
         have = any(picture is not None for picture in self.pictures.values())
         state = read_status(self.agent_home, have) if self.tiles else "No agent is working in the background"
         if self.zoomed is not None:
-            self.status.set_text(f"{self.zoomed}: {state}")
+            self.status.set_text(f"Agent on {self.zoomed}: {activity_words(self.activities.get(self.zoomed))}. {state}.")
         else:
             count = len(self.tiles)
-            self.status.set_text(f"{count} agent{'s' if count != 1 else ''}: {state}" + (". Click one to see it whole." if count else ""))
+            waiting = sum(1 for activity in self.activities.values() if activity and activity.get("outcome") == "waiting")
+            extra = f", {waiting} waiting for you" if waiting else ""
+            self.status.set_text(f"{count} agent{'s' if count != 1 else ''}{extra}: {state}" + (". Click one to see it whole." if count else ""))
 
     def on_draw(self, widget, cr):
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
@@ -307,11 +363,24 @@ class ViewerWindow(Gtk.Window):
             picture = self.pictures.get(display)
             if picture is not None:
                 draw_picture(cr, picture[1], x, y, tile_w, tile_h)
-            cr.set_source_rgb(0.85, 0.85, 0.85)
+            activity = self.activities.get(display)
+            waiting = bool(activity) and activity.get("outcome") == "waiting"
+            if waiting:
+                # An agent waiting for the person gets an amber edge, so it stands out among the tiles.
+                cr.set_source_rgb(0.96, 0.62, 0.04)
+                cr.set_line_width(3)
+                cr.rectangle(x + 1.5, y + 1.5, tile_w - 3, tile_h - 3)
+                cr.stroke()
             cr.select_font_face("Sans")
             cr.set_font_size(12)
+            cr.set_source_rgb(0.85, 0.85, 0.85)
             cr.move_to(x + 2, y + tile_h + 14)
-            cr.show_text(f"Agent on {display}")
+            title = f"Agent on {display}"
+            cr.show_text(title)
+            extent = cr.text_extents(title)
+            cr.set_source_rgb(0.96, 0.62, 0.04) if waiting else cr.set_source_rgb(0.6, 0.6, 0.6)
+            cr.move_to(x + 2 + extent.x_advance + 10, y + tile_h + 14)
+            cr.show_text(activity_words(activity))
         return False
 
     def on_button(self, _button, key):

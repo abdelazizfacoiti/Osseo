@@ -438,6 +438,10 @@ export type ExecutionPlacement = "foreground" | "background";
 export interface ExecutionConfig {
   /** Background runs browser/desktop work offscreen so the user keeps their screen. */
   placement: ExecutionPlacement;
+  /** Background: keep each display's own window hidden (default) or on the person's screen. */
+  backgroundWindow?: "hidden" | "visible";
+  /** Background: open the one viewer that shows every agent when a display starts (default true). */
+  backgroundViewer?: boolean;
   /** Wait for the human to pause typing or moving the mouse before injecting input. */
   yieldToUser?: boolean;
   /** Pause after this many state-changing actions per task; 0 disables the budget. */

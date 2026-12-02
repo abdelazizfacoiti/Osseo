@@ -1,4 +1,5 @@
 import { triggerReplay } from "./replay-trigger.js";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { ensurePrivateDirectory } from "@osseo/core";
 import { createScreenTools } from "./tools/screen.js";
@@ -52,19 +53,23 @@ function viewerGuideFor(osseoDir: string, desktop: string): NonNullable<LinuxAut
  * them all. run/background-display.json names the newest one, for older viewers; it moves to another session's
  * display when this one closes, and is removed when none is left.
  */
-async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined): Promise<void> {
+let recordWrites = 0;
+
+async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined, activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }): Promise<void> {
   const directory = path.join(osseoDir, "run", "background-displays");
   const own = path.join(directory, `${sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120)}.json`);
   const latest = path.join(osseoDir, "run", "background-display.json");
   const write = async (file: string, value: unknown): Promise<void> => {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.tmp-${process.pid}`;
+    // Writes may overlap (a call's start and end), so each has its own temporary file.
+    const temporary = `${file}.tmp-${process.pid}-${(recordWrites += 1)}`;
     await writeFile(temporary, `${JSON.stringify(value)}\n`, { encoding: "utf8", mode: 0o600 });
     await rename(temporary, file);
   };
   if (display !== undefined) {
-    await write(own, { display, sessionId });
-    await write(latest, { display });
+    // The viewer shows `activity` under the agent's tile: a short public label (as on the task card), never typed text.
+    await write(own, { display, sessionId, ...(activity === undefined ? {} : { activity }) });
+    if (activity === undefined) await write(latest, { display });
     return;
   }
   await rm(own, { force: true });
@@ -364,6 +369,15 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   // Desktop commands read env from this object on every call, so switching placement only changes it.
   const desktopContext: { osseoDir: string; env?: NodeJS.ProcessEnv } = { osseoDir: config.osseoDir };
   const backgroundProfile = (): string => `agent-background-${(backgroundDisplay?.display ?? hiddenDesktop?.name ?? "").replace(/[^A-Za-z0-9-]/g, "")}`;
+  let executionNow: { backgroundWindow?: "hidden" | "visible"; backgroundViewer?: boolean } = { ...config.execution };
+  /** Background placement: the agents are watched in the viewer, so the side panel and action cards stay away. */
+  const cardsQuiet = (): boolean => backgroundDisplay !== undefined || hiddenDesktop !== undefined;
+  // The viewer's tile line, written in call order (a call's start never lands after its end).
+  let tileWrites: Promise<void> = Promise.resolve();
+  const writeTile = (display: string | undefined, activity: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }): void => {
+    if (display === undefined) return;
+    tileWrites = tileWrites.then(() => ((backgroundDisplay?.display ?? hiddenDesktop?.name) === display ? writeBackgroundRecord(config.osseoDir, sessionId, display, activity) : undefined)).catch(() => undefined);
+  };
   const startBackground = async (): Promise<void> => {
     if (options.linux !== undefined) return;
     if (process.platform === "win32") {
@@ -375,12 +389,28 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await writeBackgroundRecord(config.osseoDir, sessionId, hiddenDesktop.name).catch(() => undefined);
       return;
     }
-    const started = await startBackgroundDisplay();
+    const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible" });
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;
     desktopContext.env = started.env;
     // The viewer reads this to find the display; it holds only the display name.
     await writeBackgroundRecord(config.osseoDir, sessionId, started.display).catch(() => undefined);
+    if (executionNow.backgroundViewer !== false) openAgentsViewer();
+  };
+  /**
+   * The one window that shows every agent working in the background (`osseo viewer start`, the grid). Started
+   * detached from the sibling CLI on the person's own display; it refuses to start twice, so each agent's server
+   * may ask. The server never imports the CLI.
+   */
+  const openAgentsViewer = (): void => {
+    if (process.env.NODE_ENV === "test" || options.linux !== undefined || process.platform !== "linux") return;
+    const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "osseo-cli", "dist", "index.js");
+    if (!existsSync(cli)) return;
+    try {
+      const child = spawn(process.execPath, [cli, "viewer", "start"], { detached: true, stdio: "ignore", env: { ...process.env, OSSEO_HOME: config.osseoDir } });
+      child.on("error", () => undefined);
+      child.unref();
+    } catch { /* The viewer is a convenience; the agents work without it. */ }
   };
   const stopBackground = async (): Promise<void> => {
     if (backgroundDisplay === undefined && hiddenDesktop === undefined) return;
@@ -397,6 +427,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       hiddenDesktop = undefined;
       hidden.close();
     }
+    await tileWrites;
     await writeBackgroundRecord(config.osseoDir, sessionId, undefined).catch(() => undefined);
   };
   if (config.execution?.placement === "background") await startBackground();
@@ -541,7 +572,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (options.linux !== undefined) return options.linux;
     const baseLinux: LinuxAutomation = {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
-      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true, backgroundGuide: viewerGuideFor(config.osseoDir, hiddenDesktop.name), backgroundGuidePress: viewerPressFor(config.osseoDir, hiddenDesktop.name) } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
+      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true, backgroundGuide: viewerGuideFor(config.osseoDir, hiddenDesktop.name), backgroundGuidePress: viewerPressFor(config.osseoDir, hiddenDesktop.name) } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin, backgroundReveal: backgroundDisplay.showHost, backgroundConceal: backgroundDisplay.hideHost }),
       getSystemInfo: () => getLinuxSystemInfo(config, registry),
       checkDependency: (input) => checkLinuxDependency(input),
       detectApp: (input) => detectLinuxApp(input, policy, desktopContext),
@@ -636,6 +667,10 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     linux,
     runtime
   };
+  // Background placement: no action card or dock timeline (the viewer shows each agent); approvals still appear.
+  for (const [key, value] of [["actionOverlay", actionOverlay], ["actionTimeline", actionTimeline]] as const) {
+    if (value !== undefined) Object.defineProperty(context, key, { get: () => (cardsQuiet() ? undefined : value), enumerable: true, configurable: true });
+  }
   // config.json is read again at most once a second; a changed execution.placement switches this session's desktop
   // before the next call runs. One switch at a time; calls that arrive meanwhile wait for it.
   let placementChecked = 0;
@@ -647,7 +682,11 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     placementChecked = Date.now();
     placementSwitch = (async () => {
       let wanted: "background" | "foreground";
-      try { wanted = (await loadOsseoConfig()).execution?.placement === "background" ? "background" : "foreground"; } catch { return undefined; }
+      try {
+        const loaded = await loadOsseoConfig();
+        executionNow = { ...executionNow, ...loaded.execution };
+        wanted = loaded.execution?.placement === "background" ? "background" : "foreground";
+      } catch { return undefined; }
       const current = backgroundDisplay !== undefined || hiddenDesktop !== undefined ? "background" : "foreground";
       if (wanted === current) return undefined;
       await context.linux.browser?.close().catch(() => undefined);
@@ -661,9 +700,11 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
         await stopBackground();
       }
       context.linux = makeLinux();
+      // Into background: the cards this session showed on the person's screen go away; the viewer takes over.
+      if (wanted === "background") { await actionOverlay.dismiss().catch(() => undefined); await actionTimeline?.reset().catch(() => undefined); }
       const where = backgroundDisplay?.display ?? hiddenDesktop?.name;
       return wanted === "background"
-        ? `Placement changed to background: work now happens on a separate display (${where ?? "background"}) the person can watch with osseo viewer start. Apps opened before are still on the person's screen.`
+        ? `Placement changed to background: work now happens on a separate display (${where ?? "background"}) the person watches in the Osseo agents window. Apps opened before are still on the person's screen.`
         : "Placement changed to foreground: work now happens on the person's screen. The background display was closed.";
     })();
     try { return await placementSwitch; } finally { placementSwitch = undefined; }
@@ -774,8 +815,13 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     }
 
     const rawInput = request.params.arguments ?? {};
-    const showActionCard = shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode);
-    const trackActivity = shouldShowActivityCard(tool.name, activityMode);
+    const quiet = cardsQuiet();
+    const showActionCard = !quiet && shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode);
+    const trackActivity = !quiet && shouldShowActivityCard(tool.name, activityMode);
+    // Every call but the bookkeeping ones names what the agent does under its tile in the viewer.
+    const tileLabel = quiet && !["status", "task.list", "task.get", "agent.status"].includes(tool.name) ? activitySummary(tool, rawInput) : undefined;
+    const tileDisplay = (): string | undefined => backgroundDisplay?.display ?? hiddenDesktop?.name;
+    if (tileLabel !== undefined) writeTile(tileDisplay(), { label: tileLabel, outcome: "running", at: new Date().toISOString() });
     if (showActionCard) recordActivity(config.osseoDir, sessionId, activityMode, tool.name, "started", actionOverlay);
     if (trackActivity) void taskActivity?.noteActivity({ toolName: tool.name, summary: activitySummary(tool, rawInput) });
     if (typeof (rawInput as Record<string, unknown>).confirmationToken === "string") {
@@ -823,7 +869,11 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
         outcome: result.ok ? "done" : "failed"
       });
     }
-    try { await taskActivity?.observe(tool.name, result); } catch { /* Task card updates are advisory. */ }
+    if (tileLabel !== undefined && tileDisplay() !== undefined) {
+      const outcome = result.error?.code === "confirmation_required" ? "waiting" : result.ok ? "done" : "failed";
+      writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() });
+    }
+    if (!quiet) { try { await taskActivity?.observe(tool.name, result); } catch { /* Task card updates are advisory. */ } }
     return toMcpToolResult(result, config.output?.verbosity ?? "lean", resultState);
   });
 

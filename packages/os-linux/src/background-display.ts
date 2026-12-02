@@ -24,10 +24,12 @@ export interface BackgroundDisplayOptions {
   startupTimeoutMs?: number;
   /** Start a private accessibility bus for the display (default true). */
   accessibility?: boolean;
+  /** Keep the display's own window hidden from the person (minimized, out of the dock); the viewer shows it. */
+  hidden?: boolean;
 }
 
 export type BackgroundDisplayResult =
-  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined> }
+  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined>; showHost: () => Promise<boolean>; hideHost: () => Promise<boolean> }
   | { ok: false; reason: string };
 
 export function findXephyr(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -63,7 +65,7 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
   const display = `:${number}`;
   const width = options.width ?? 1280;
   const height = options.height ?? 800;
-  const child: ChildProcess = spawn(executable, [display, "-screen", `${width}x${height}`, "-title", "Osseo background desktop", "-no-host-grab", "-noreset", "-nolisten", "tcp"], { stdio: "ignore", env: base });
+  const child: ChildProcess = spawn(executable, [display, "-screen", `${width}x${height}`, "-title", hostWindowTitle(display), "-no-host-grab", "-noreset", "-nolisten", "tcp"], { stdio: "ignore", env: base });
   let exited = false;
   child.once("exit", () => { exited = true; });
   child.once("error", () => { exited = true; });
@@ -94,7 +96,11 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
     Object.assign(env, a11yEnvironment(a11y.address), { DBUS_SESSION_BUS_ADDRESS: a11y.busAddress });
   }
   const stopAll = async (): Promise<void> => { await a11y?.stop(); await stop(); };
-  return { ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined, hostOrigin: () => hostWindowOrigin(child.pid, width, height, base) };
+  // The person watches every agent in the viewer; each display's own window stays out of sight until they take control.
+  if (options.hidden === true) {
+    for (let tries = 0; tries < 20 && !(await hideHostWindow(display, base)); tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return { ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined, hostOrigin: () => hostWindowOrigin(display, width, height, base), showHost: () => showHostWindow(display, base), hideHost: () => hideHostWindow(display, base) };
 }
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
@@ -103,25 +109,62 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<s
   });
 }
 
+/** The title of a background display's own window on the person's screen; it names the display. */
+export function hostWindowTitle(display: string): string {
+  return `Osseo background desktop ${display}`;
+}
+
+/** The background display's own window on the person's screen (found by its title), or undefined. */
+export async function hostWindowId(display: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const title = hostWindowTitle(display).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = await run("xdotool", ["search", "--name", `^${title}$`], env);
+  return found?.split("\n").map((line) => line.trim()).find((line) => /^\d+$/.test(line));
+}
+
+async function hostWindowState(id: string, env: NodeJS.ProcessEnv): Promise<string> {
+  return (await run("xprop", ["-id", id, "_NET_WM_STATE"], env)) ?? "";
+}
+
+/**
+ * Hides a background display's window: minimized, then kept out of the dock, the window list and Alt+Tab (GNOME
+ * refuses to minimize a window already marked that way, so the order matters). The display keeps running and is
+ * still pictured; only its window leaves the person's screen. True when it is hidden.
+ */
+export async function hideHostWindow(display: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const id = await hostWindowId(display, env);
+  if (id === undefined) return false;
+  await run("xdotool", ["windowminimize", id], env);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await run("wmctrl", ["-i", "-r", id, "-b", "add,skip_taskbar,skip_pager"], env);
+  return (await hostWindowState(id, env)).includes("_NET_WM_STATE_HIDDEN");
+}
+
+/** Brings a background display's window back in front of the person, so they can use that desktop themselves. */
+export async function showHostWindow(display: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const id = await hostWindowId(display, env);
+  if (id === undefined) return false;
+  await run("wmctrl", ["-i", "-r", id, "-b", "remove,skip_taskbar,skip_pager"], env);
+  await run("wmctrl", ["-i", "-a", id], env);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  return !(await hostWindowState(id, env)).includes("_NET_WM_STATE_HIDDEN");
+}
+
 /**
  * Where the nested display's picture sits on the person's screen: the top-left corner of Xephyr's own window
- * (the one exactly the display's size) on the person's display. Undefined when it is minimized or not found.
+ * (the one exactly the display's size) on the person's display. Undefined when it is hidden or not found.
  * Guide marks for the background display are drawn there, so they land over the right control.
  */
-export async function hostWindowOrigin(pid: number | undefined, width: number, height: number, env: NodeJS.ProcessEnv): Promise<{ x: number; y: number } | undefined> {
-  if (pid === undefined) return undefined;
-  const ids = (await run("xdotool", ["search", "--pid", String(pid)], env))?.split("\n").map((line) => line.trim()).filter((line) => /^\d+$/.test(line)) ?? [];
-  for (const id of ids) {
-    const info = await run("xwininfo", ["-id", id], env);
-    if (info === undefined || !/Map State:\s*IsViewable/.test(info)) continue;
-    const value = (label: string): number | undefined => { const match = new RegExp(`${label}:\\s*(-?\\d+)`).exec(info); return match === null ? undefined : Number(match[1]); };
-    if (value("Width") === width && value("Height") === height) {
-      const x = value("Absolute upper-left X");
-      const y = value("Absolute upper-left Y");
-      if (x !== undefined && y !== undefined) return { x, y };
-    }
-  }
-  return undefined;
+export async function hostWindowOrigin(display: string, width: number, height: number, env: NodeJS.ProcessEnv): Promise<{ x: number; y: number } | undefined> {
+  const id = await hostWindowId(display, env);
+  if (id === undefined || (await hostWindowState(id, env)).includes("_NET_WM_STATE_HIDDEN")) return undefined;
+  const info = await run("xwininfo", ["-id", id], env);
+  if (info === undefined || !/Map State:\s*IsViewable/.test(info)) return undefined;
+  const value = (label: string): number | undefined => { const match = new RegExp(`${label}:\\s*(-?\\d+)`).exec(info); return match === null ? undefined : Number(match[1]); };
+  // GNOME may give a restored window a little more room than the display; the picture still starts top-left.
+  if ((value("Width") ?? 0) < width || (value("Height") ?? 0) < height) return undefined;
+  const x = value("Absolute upper-left X");
+  const y = value("Absolute upper-left Y");
+  return x === undefined || y === undefined ? undefined : { x, y };
 }
 
 /*

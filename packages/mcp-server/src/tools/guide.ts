@@ -72,6 +72,8 @@ type GuideState = { ids: string[]; until: number; stopWatch?: ReturnType<typeof 
 type GuideWait = { controller: AbortController; reason?: "cleared" | "stopped" };
 
 const shown = new WeakMap<OsseoMcpContext, GuideState>();
+/** Sessions whose hidden background window a guide brought forward; clearing the guide hides it again. */
+const revealedFor = new WeakSet<OsseoMcpContext>();
 const waits = new WeakMap<OsseoMcpContext, GuideWait>();
 
 const STOP_POLL_MS = 1000;
@@ -106,6 +108,7 @@ async function clearGuide(context: OsseoMcpContext, reason: "cleared" | "stopped
   const state = shown.get(context);
   shown.delete(context);
   await context.linux.backgroundGuide?.(undefined).catch(() => undefined);
+  if (revealedFor.delete(context)) await context.linux.backgroundConceal?.().catch(() => undefined);
   if (state?.stopWatch !== undefined) clearInterval(state.stopWatch);
   const wait = waits.get(context);
   if (wait !== undefined) {
@@ -363,6 +366,7 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
       // Background placement: the controls are on the background display, and the person sees it as a window on
       // their screen. Marks are drawn over that window; presses are watched on the background display itself.
       let shift = { x: 0, y: 0 };
+      let revealing = revealedFor.has(context);
       if (context.linux.backgroundDisplay !== undefined) {
         const viewerGuide = context.linux.backgroundGuide;
         if (viewerGuide !== undefined) {
@@ -412,14 +416,27 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
             ]
           });
         }
-        const origin = await context.linux.backgroundOrigin?.().catch(() => undefined);
+        let origin = await context.linux.backgroundOrigin?.().catch(() => undefined);
+        if (origin === undefined && context.linux.backgroundReveal !== undefined) {
+          // The display's window is hidden while the person watches the viewer: a guide is for them, so show it.
+          if (await context.linux.backgroundReveal().catch(() => false)) {
+            revealing = true;
+            for (let tries = 0; tries < 10 && origin === undefined; tries += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              origin = await context.linux.backgroundOrigin?.().catch(() => undefined);
+            }
+          }
+        }
         if (origin === undefined) return fail("background_display_hidden", "The background display's window is not visible on the person's screen (minimized, or a hidden desktop), so the guide has nowhere to draw.", ["Ask the person to bring the Osseo background desktop window up, or tell them the steps in text."]);
         shift = origin;
       }
       const drawn = (bounds: Bounds): Bounds => ({ ...bounds, x: bounds.x + shift.x, y: bounds.y + shift.y });
 
       if (overlay === undefined) return fail("overlay_unavailable", "The overlay is not running, so a guide cannot be drawn.", ["Tell the person the steps in text instead."]);
+      // A window an earlier guide showed stays up for this one; clearing the old marks must not hide it.
+      revealedFor.delete(context);
       await clearGuide(context);
+      if (revealing) revealedFor.add(context);
 
       const ttlMs = Math.min(OVERLAY_MAX_TTL_MS, (input.ttlSeconds ?? DEFAULT_TTL_SECONDS) * 1000);
       const expiresAt = new Date(Date.now() + ttlMs).toISOString();

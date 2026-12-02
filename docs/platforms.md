@@ -38,8 +38,11 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 
 - Background placement (`execution.placement: "background"`) can be turned on or off in config.json while an agent
   is connected; the next action switches. Each agent session gets its own background display, so several agents can
-  work at once. On Linux `osseo viewer start` opens one window with a tile per agent (click one to see it whole);
-  `--separate` opens one window per agent, as on Windows. Every desktop action works there, including reading
+  work at once. On Linux the agents' desktops stay hidden and one window, Osseo agents, opens by itself with a tile
+  per agent and its last action (click one to see it whole; Take control brings that desktop in front of you).
+  Cards and the side panel stay away in background placement; approvals still ask. `execution.backgroundWindow:
+  "visible"` keeps each desktop's window on screen, `execution.backgroundViewer: false` stops the window opening
+  by itself; `osseo viewer start --separate` opens one window per agent, as on Windows. Every desktop action works there, including reading
   controls (`ui.*`); apps there run as you, with your settings, and browsers use a profile kept for the background
   display.
 - On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
