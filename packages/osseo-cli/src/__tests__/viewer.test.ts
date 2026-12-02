@@ -70,10 +70,11 @@ describe("osseo viewer", () => {
     const agentHome = home();
     mkdirSync(path.join(agentHome, "run"), { recursive: true });
     writeFileSync(path.join(agentHome, "run", "background-display.json"), JSON.stringify({ display: ":93" }));
-    expect(await viewerCommand(["start"], agentHome, stub().deps)).toMatchObject({ ok: true, data: { display: ":93" } });
+    expect(await viewerCommand(["start", "--separate"], agentHome, stub().deps)).toMatchObject({ ok: true, data: { display: ":93" } });
+    expect(await viewerCommand(["start"], home(), stub().deps)).toMatchObject({ ok: false });
   });
 
-  it("opens one viewer per agent's background display, each with its own title, and skips displays already shown", async () => {
+  it("opens one window for every agent, with one frame loop for all displays, and only once", async () => {
     const agentHome = home();
     const records = path.join(agentHome, "run", "background-displays");
     mkdirSync(records, { recursive: true });
@@ -81,12 +82,32 @@ describe("osseo viewer", () => {
     writeFileSync(path.join(records, "session-b.json"), JSON.stringify({ display: ":91", sessionId: "session-b" }));
     const { deps, calls } = stub();
     const result = await viewerCommand(["start"], agentHome, deps);
+    expect(result).toMatchObject({ ok: true, data: { running: true, display: "all", displays: [":90", ":91"] } });
+    const windows = calls.filter((call) => call.command === "python3");
+    expect(windows).toHaveLength(1);
+    expect(windows[0]!.args[windows[0]!.args.indexOf("--grid") + 1]).toBe(path.join(agentHome, "run", "viewer"));
+    expect(windows[0]!.args[windows[0]!.args.indexOf("--title") + 1]).toBe("Osseo agents");
+    const frames = calls.filter((call) => call.args.includes("frames"));
+    expect(frames).toHaveLength(1);
+    expect(frames[0]!.args).toContain("--all");
+    expect(await viewerCommand(["start"], agentHome, deps)).toMatchObject({ ok: false });
+    expect((await viewerCommand(["status"], agentHome, deps)).data).toMatchObject({ running: true, viewers: [{ display: "all" }] });
+  });
+
+  it("with --separate opens one viewer per agent's background display, each with its own title, and skips displays already shown", async () => {
+    const agentHome = home();
+    const records = path.join(agentHome, "run", "background-displays");
+    mkdirSync(records, { recursive: true });
+    writeFileSync(path.join(records, "session-a.json"), JSON.stringify({ display: ":90", sessionId: "session-a" }));
+    writeFileSync(path.join(records, "session-b.json"), JSON.stringify({ display: ":91", sessionId: "session-b" }));
+    const { deps, calls } = stub();
+    const result = await viewerCommand(["start", "--separate"], agentHome, deps);
     expect(result).toMatchObject({ ok: true, data: { viewers: [{ display: ":90" }, { display: ":91" }] } });
     const windows = calls.filter((call) => call.command === "python3");
     expect(windows.map((call) => call.args[call.args.indexOf("--title") + 1])).toEqual(["Osseo viewer :90", "Osseo viewer :91"]);
     expect(windows.map((call) => call.args[call.args.indexOf("--frame") + 1])).toEqual([path.join(agentHome, "run", "viewer", "90", "frame.png"), path.join(agentHome, "run", "viewer", "91", "frame.png")]);
     writeFileSync(path.join(records, "session-c.json"), JSON.stringify({ display: ":92", sessionId: "session-c" }));
-    const more = await viewerCommand(["start"], agentHome, deps);
+    const more = await viewerCommand(["start", "--separate"], agentHome, deps);
     expect(more).toMatchObject({ ok: true, data: { display: ":92" } });
     expect(calls.filter((call) => call.command === "python3")).toHaveLength(3);
     expect((await viewerCommand(["status"], agentHome, deps)).data).toMatchObject({ running: true, viewers: [{ display: ":90" }, { display: ":91" }, { display: ":92" }] });

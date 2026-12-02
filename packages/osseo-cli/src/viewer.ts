@@ -9,9 +9,11 @@ import { createHiddenDesktop, HIDDEN_DESKTOP_NAME } from "@osseo/os-windows";
 import { windowsSpawn } from "./tray.js";
 
 /*
- * `osseo viewer start|stop|status`: small windows that show the agents' background displays. Several agents can
- * each work on their own display (one per session, recorded in run/background-displays/); `start` opens one
- * window per display that has none yet, or just `--display :N`. Each window is the GTK viewer (viewer.py) plus a
+ * `osseo viewer start|stop|status`: windows that show the agents' background displays. Several agents can each
+ * work on their own display (one per session, recorded in run/background-displays/). On Linux `start` opens one
+ * window for all of them (a tile per agent, click one to see it whole; new agents appear by themselves), with
+ * one frame loop for every display (`viewer frames --all`). `--separate` opens one window per display instead,
+ * as Windows does, and `--display :N` shows only that display. Each window is the GTK viewer (viewer.py) plus a
  * frame loop (`viewer frames`, internal), both detached. `stop` writes run/viewer.stop; every viewer process
  * watches for it and exits. The windows never write into the agent home; the PID files are written and removed
  * here (run/viewers/<display>.json). Pause, Resume and Stop act on every agent of this home.
@@ -42,6 +44,8 @@ const pidsDir = (agentHome: string): string => path.join(runDir(agentHome), "vie
 const pidPath = (agentHome: string, display: string): string => path.join(pidsDir(agentHome), `${slotOf(display)}.json`);
 const stopPath = (agentHome: string): string => path.join(runDir(agentHome), "viewer.stop");
 const framesDir = (agentHome: string, display: string): string => path.join(runDir(agentHome), "viewer", slotOf(display));
+/** The PID file name of the window that shows every agent. */
+const ALL = "all";
 
 function fail(command: string, error: string): Output { return { ok: false, command, error }; }
 
@@ -131,6 +135,16 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     const displays = asked === undefined ? await recordedDisplays(agentHome) : [asked];
     if (displays.length === 0) return fail("viewer start", "no_display: no background display is running (set execution.placement to background), or pass --display :N");
     const windows = (deps.platform ?? process.platform) === "win32";
+    if (!windows && asked === undefined && !parsed.flags.has("separate")) {
+      for (const display of displays) if (!isValidDisplay(display)) return fail("viewer start", "bad_display: use a value like :90");
+      await rm(stopPath(agentHome), { force: true });
+      const existing = await runningViewer(agentHome, ALL, alive);
+      if (existing !== undefined) return fail("viewer start", `viewer_already_running (pid ${existing.pid}); stop it with: osseo viewer stop`);
+      const grid = await startLinuxGrid(agentHome, deps);
+      if (!grid.ok) return grid;
+      const pid = (grid.data as { pid: number }).pid;
+      return { ok: true, command: "viewer start", data: { running: true, pid, display: ALL, displays, viewers: [{ pid, display: ALL }] } };
+    }
     for (const display of displays) {
       if (windows ? !HIDDEN_DESKTOP_NAME.test(display) : !isValidDisplay(display)) return fail("viewer start", windows ? "bad_display: the background desktop name is not one Osseo made" : "bad_display: use a value like :90");
     }
@@ -161,9 +175,31 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     return { ok: true, command: "viewer status", data: record === undefined ? { running: false, viewers: [] } : { running: true, pid: record.pid, display: record.display, startedAt: record.startedAt, viewers: records.map((one) => ({ pid: one.pid, display: one.display, startedAt: one.startedAt })) } };
   }
 
-  if (action === "frames") return await frameLoop(agentHome, parsed.values.get("display"), Number(parsed.values.get("viewer-pid")), alive);
+  if (action === "frames") {
+    if (parsed.flags.has("all")) return await allFramesLoop(agentHome, Number(parsed.values.get("viewer-pid")), alive);
+    return await frameLoop(agentHome, parsed.values.get("display"), Number(parsed.values.get("viewer-pid")), alive);
+  }
 
-  return fail("viewer", "usage: osseo viewer start [--display :N] | stop | status");
+  return fail("viewer", "usage: osseo viewer start [--display :N] [--separate] | stop | status");
+}
+
+/** Linux: one window for every agent's display, and one frame loop that pictures each recorded display. */
+async function startLinuxGrid(agentHome: string, deps: ViewerDeps): Promise<Output> {
+  const script = deps.scriptPath ?? fileURLToPath(new URL("../../app-overlay/runtime/viewer.py", import.meta.url));
+  const node = deps.node ?? process.execPath;
+  const entry = deps.entry ?? process.argv[1] ?? "";
+  const spawnProcess = deps.spawnProcess ?? defaultSpawn;
+  const root = path.join(runDir(agentHome), "viewer");
+  await ensureRunDir(runDir(agentHome));
+  await ensureRunDir(root);
+  const childEnv: NodeJS.ProcessEnv = { ...(deps.env ?? process.env), OSSEO_HOME: agentHome };
+  const viewer = spawnProcess("python3", [script, "--grid", root, "--agent-home", agentHome, "--node", node, "--entry", entry, "--title", "Osseo agents"], childEnv);
+  if (viewer.pid === undefined) return fail("viewer start", "viewer_spawn_failed");
+  viewer.unref();
+  const frames = spawnProcess(node, [entry, "viewer", "frames", "--all", "--viewer-pid", String(viewer.pid)], childEnv);
+  frames.unref();
+  await writePid(agentHome, { pid: viewer.pid, ...(frames.pid === undefined ? {} : { framesPid: frames.pid }), display: ALL, startedAt: new Date().toISOString() });
+  return { ok: true, command: "viewer start", data: { pid: viewer.pid, display: ALL } };
 }
 
 /** Linux: the GTK window for one display, placed a little apart from the others, plus its frame loop. */
@@ -220,6 +256,30 @@ async function captureWindowsFrame(desktop: string, directory: string): Promise<
       return { ok: true };
     } finally { opened.close(); }
   } catch { return { ok: false }; }
+}
+
+/**
+ * Internal, for the window that shows every agent: about twice a second, picture each recorded display into
+ * run/viewer/<display>/frame.png, until the window is gone or run/viewer.stop appears. A display that is no
+ * longer recorded loses its picture.
+ */
+async function allFramesLoop(agentHome: string, viewerPid: number, alive: (pid: number) => boolean): Promise<Output> {
+  const { existsSync } = await import("node:fs");
+  let shown: string[] = [];
+  while (!existsSync(stopPath(agentHome)) && (!Number.isInteger(viewerPid) || alive(viewerPid))) {
+    const displays = (await recordedDisplays(agentHome)).filter((display) => isValidDisplay(display));
+    for (const gone of shown.filter((display) => !displays.includes(display))) await rm(framesDir(agentHome, gone), { recursive: true, force: true });
+    shown = displays;
+    await Promise.all(displays.map(async (display) => {
+      await ensureRunDir(framesDir(agentHome, display));
+      await captureDisplayFrame(display, { directory: framesDir(agentHome, display), timeoutMs: 3_000 });
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  const record = await readPid(agentHome, ALL);
+  if (record !== undefined && record.pid === viewerPid) await rm(pidPath(agentHome, ALL), { force: true });
+  for (const display of shown) await rm(path.join(framesDir(agentHome, display), "frame.png"), { force: true });
+  return { ok: true, command: "viewer frames", data: { ended: true } };
 }
 
 /**

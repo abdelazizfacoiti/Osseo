@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Osseo background viewer: a small window that shows the agent's display.
+"""Osseo background viewer: a small window that shows the agents' background displays.
+
+With --grid it is one window for every agent of this home: a tile per background display, each with its
+display name, that grows to the whole window on a click and goes back with Back. New agents appear as their
+display is recorded (run/background-displays/). Without --grid it shows one display (--frame).
 
 It reads a picture file written by the frame source and the run-state files
 under the agent home. It never captures the screen and never writes into the
@@ -88,10 +92,66 @@ def physical_source():
         return False
 
 
+def slot_of(display):
+    """A display as a folder name, as `osseo viewer` writes it: ":90" -> "90"."""
+    return "".join(ch for ch in display if ch.isalnum() or ch == "-") or "display"
+
+
+def recorded_displays(agent_home):
+    """The displays the servers recorded, oldest session first. Reading only."""
+    found = []
+    folder = os.path.join(run_dir(agent_home), "background-displays")
+    try:
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                display = json.load(handle).get("display")
+            if isinstance(display, str) and display not in found:
+                found.append(display)
+        except (OSError, ValueError, AttributeError):
+            pass
+    return found
+
+
+def grid_layout(count, width, height, gap=8, label=18):
+    """Tile rectangles (x, y, w, h) for `count` pictures in a width x height area, as square a grid as fits."""
+    if count <= 0 or width <= 0 or height <= 0:
+        return []
+    columns = 1
+    while columns * columns < count:
+        columns += 1
+    rows = (count + columns - 1) // columns
+    tile_w = max(1, (width - gap * (columns + 1)) // columns)
+    tile_h = max(1, (height - gap * (rows + 1)) // rows)
+    tiles = []
+    for index in range(count):
+        row, column = divmod(index, columns)
+        tiles.append((gap + column * (tile_w + gap), gap + row * (tile_h + gap), tile_w, max(1, tile_h - label)))
+    return tiles
+
+
+def draw_picture(cr, pixbuf, x, y, width, height):
+    source_w, source_h = pixbuf.get_width(), pixbuf.get_height()
+    scale = min(width / source_w, height / source_h)
+    target_w, target_h = max(1, int(source_w * scale)), max(1, int(source_h * scale))
+    scaled = pixbuf.scale_simple(target_w, target_h, GdkPixbuf.InterpType.BILINEAR)
+    Gdk.cairo_set_source_pixbuf(cr, scaled, x + (width - target_w) / 2, y + (height - target_h) / 2)
+    cr.paint()
+
+
 class ViewerWindow(Gtk.Window):
-    def __init__(self, frame, agent_home, cli, title=TITLE, offset=0):
+    def __init__(self, frame, agent_home, cli, title=TITLE, offset=0, frames_root=None):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
         self.frame = frame
+        # Grid mode: frames_root/<slot>/frame.png for every recorded display; `zoomed` is the display shown whole.
+        self.frames_root = frames_root
+        self.tiles = []
+        self.pictures = {}
+        self.zoomed = None
+        self.tile_rects = []
         self.agent_home = agent_home
         self.cli = list(cli)
         self.pixbuf = None
@@ -111,6 +171,8 @@ class ViewerWindow(Gtk.Window):
         self.area.set_hexpand(True)
         self.area.set_vexpand(True)
         self.area.connect("draw", self.on_draw)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.area.connect("button-press-event", self.on_area_press)
         box.pack_start(self.area, True, True, 0)
         self.status = Gtk.Label(label="")
         self.status.set_xalign(0)
@@ -121,7 +183,12 @@ class ViewerWindow(Gtk.Window):
         row.set_margin_end(8)
         row.set_margin_bottom(8)
         self.buttons = {}
-        for key, label in (("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop")):
+        self.back = Gtk.Button(label="Back to all agents")
+        self.back.set_can_focus(False)
+        self.back.connect("clicked", lambda *_: self.zoom(None))
+        self.back.set_no_show_all(True)
+        row.pack_start(self.back, False, False, 0)
+        for key, label in (("pause", "Pause all"), ("resume", "Resume all"), ("stop", "Stop all")) if frames_root else (("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop")):
             button = Gtk.Button(label=label)
             # Keyboard activation (focus + space/enter) must not work; only a pointer click does.
             button.set_can_focus(False)
@@ -143,6 +210,48 @@ class ViewerWindow(Gtk.Window):
         self.refresh()
         return True
 
+    def load_grid(self):
+        displays = recorded_displays(self.agent_home)
+        if displays != self.tiles:
+            self.tiles = displays
+            self.pictures = {display: self.pictures.get(display) for display in displays}
+            if self.zoomed is not None and self.zoomed not in displays:
+                self.zoom(None)
+            self.area.queue_draw()
+        for display in displays:
+            path = os.path.join(self.frames_root, slot_of(display), "frame.png")
+            try:
+                mtime = os.stat(path).st_mtime_ns
+            except OSError:
+                continue
+            known = self.pictures.get(display)
+            if known is not None and known[0] == mtime:
+                continue
+            try:
+                self.pictures[display] = (mtime, GdkPixbuf.Pixbuf.new_from_file(path))
+                self.area.queue_draw()
+            except Exception:
+                pass
+
+    def zoom(self, display):
+        """Show one display over the whole window (display), or every agent again (None)."""
+        self.zoomed = display
+        if display is None:
+            self.back.hide()
+        else:
+            self.back.show()
+        self.refresh()
+        self.area.queue_draw()
+
+    def on_area_press(self, _area, event):
+        if self.frames_root is None or self.zoomed is not None or event.button != 1:
+            return False
+        for display, (x, y, width, height) in zip(self.tiles, self.tile_rects):
+            if x <= event.x <= x + width and y <= event.y <= y + height + 18:
+                self.zoom(display)
+                return True
+        return False
+
     def load_frame(self):
         try:
             mtime = os.stat(self.frame).st_mtime_ns
@@ -159,21 +268,50 @@ class ViewerWindow(Gtk.Window):
             pass
 
     def refresh(self):
-        self.load_frame()
-        self.status.set_text(read_status(self.agent_home, self.pixbuf is not None))
+        if self.frames_root is None:
+            self.load_frame()
+            self.status.set_text(read_status(self.agent_home, self.pixbuf is not None))
+            return
+        self.load_grid()
+        have = any(picture is not None for picture in self.pictures.values())
+        state = read_status(self.agent_home, have) if self.tiles else "No agent is working in the background"
+        if self.zoomed is not None:
+            self.status.set_text(f"{self.zoomed}: {state}")
+        else:
+            count = len(self.tiles)
+            self.status.set_text(f"{count} agent{'s' if count != 1 else ''}: {state}" + (". Click one to see it whole." if count else ""))
 
     def on_draw(self, widget, cr):
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
         cr.set_source_rgb(0.1, 0.1, 0.1)
         cr.paint()
+        if self.frames_root is not None:
+            return self.draw_grid(cr, width, height)
         if self.pixbuf is None:
             return False
-        source_w, source_h = self.pixbuf.get_width(), self.pixbuf.get_height()
-        scale = min(width / source_w, height / source_h)
-        target_w, target_h = max(1, int(source_w * scale)), max(1, int(source_h * scale))
-        scaled = self.pixbuf.scale_simple(target_w, target_h, GdkPixbuf.InterpType.BILINEAR)
-        Gdk.cairo_set_source_pixbuf(cr, scaled, (width - target_w) / 2, (height - target_h) / 2)
-        cr.paint()
+        draw_picture(cr, self.pixbuf, 0, 0, width, height)
+        return False
+
+    def draw_grid(self, cr, width, height):
+        if self.zoomed is not None:
+            picture = self.pictures.get(self.zoomed)
+            if picture is not None:
+                draw_picture(cr, picture[1], 0, 0, width, height)
+            self.tile_rects = []
+            return False
+        self.tile_rects = grid_layout(len(self.tiles), width, height)
+        for display, (x, y, tile_w, tile_h) in zip(self.tiles, self.tile_rects):
+            cr.set_source_rgb(0.18, 0.18, 0.18)
+            cr.rectangle(x, y, tile_w, tile_h)
+            cr.fill()
+            picture = self.pictures.get(display)
+            if picture is not None:
+                draw_picture(cr, picture[1], x, y, tile_w, tile_h)
+            cr.set_source_rgb(0.85, 0.85, 0.85)
+            cr.select_font_face("Sans")
+            cr.set_font_size(12)
+            cr.move_to(x + 2, y + tile_h + 14)
+            cr.show_text(f"Agent on {display}")
         return False
 
     def on_button(self, _button, key):
@@ -197,7 +335,8 @@ class ViewerWindow(Gtk.Window):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--frame", required=True)
+    parser.add_argument("--frame", default=None)
+    parser.add_argument("--grid", default=None, help="folder of <display>/frame.png pictures; shows every agent")
     parser.add_argument("--agent-home", required=True)
     parser.add_argument("--node", default=None)
     parser.add_argument("--entry", default=None)
@@ -206,9 +345,21 @@ def main():
     parser.add_argument("--selftest", action="store_true")
     options = parser.parse_args()
     cli = [options.node, options.entry] if options.node and options.entry else ["osseo"]
-    window = ViewerWindow(options.frame, options.agent_home, cli, options.title[:80], max(0, min(options.offset, 8)))
+    if options.frame is None and options.grid is None:
+        parser.error("--frame or --grid is required")
+    window = ViewerWindow(options.frame, options.agent_home, cli, options.title[:80], max(0, min(options.offset, 8)), options.grid)
     if options.selftest:
-        print(json.dumps({"title": window.get_title(), "status": window.status.get_text(), "buttons": sorted(window.buttons), "hasFrame": window.pixbuf is not None}))
+        report = {"title": window.get_title(), "status": window.status.get_text(), "buttons": sorted(window.buttons), "hasFrame": window.pixbuf is not None}
+        if options.grid is not None:
+            report["tiles"] = list(window.tiles)
+            report["pictures"] = sorted(display for display, picture in window.pictures.items() if picture is not None)
+            report["layout"] = grid_layout(len(window.tiles), 640, 360)
+            if window.tiles:
+                window.zoom(window.tiles[-1])
+                report["zoomed"] = window.zoomed
+                report["zoomStatus"] = window.status.get_text()
+                window.zoom(None)
+        print(json.dumps(report))
         return 0
     window.show_all()
     Gtk.main()

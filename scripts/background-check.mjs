@@ -166,11 +166,19 @@ try {
   const [aKey, bKey] = await Promise.all([a("key", { keys: "Escape" }), b("key", { sequence: ["2", "plus", "2", "Return"] })]);
   check("both agents act at the same time", aKey.ok === true && bKey.ok === true, `${why(aKey)} ${why(bKey)}`);
 
+  // One window for every agent: a tile per display, pictured by one frame loop.
   const viewer = JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "start"], { env, encoding: "utf8" }));
+  const pictures = () => displays.filter((display) => existsSync(path.join(home, "run", "viewer", display.replace(/[^A-Za-z0-9-]/g, ""), "frame.png")));
+  for (let i = 0; i < 20 && pictures().length < displays.length; i += 1) await sleep(500);
+  check("viewer start opens one window for every agent", viewer.running === true && realTitles().includes("Osseo agents") && !realTitles().some((title) => /^Osseo viewer /.test(title)), JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
+  check("that window gets a picture of each agent's display", pictures().length === displays.length, JSON.stringify(pictures()));
+  execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
+  await sleep(1_500);
+  rmSync(path.join(home, "run", "viewer.stop"), { force: true });
+  // --separate: one window per display instead.
+  JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "start", "--separate"], { env, encoding: "utf8" }));
   await sleep(2_500);
-  const status = JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "status"], { env, encoding: "utf8" }));
-  check("viewer start opens one viewer per agent's display", viewer.running === true && (status.viewers ?? []).length === 2, JSON.stringify(status));
-  check("each viewer window is on the person's screen with its display in the title", displays.every((display) => realTitles().includes(`Osseo viewer ${display}`)), JSON.stringify(realTitles().filter((title) => /Osseo viewer/.test(title))));
+  check("viewer start --separate opens one window per display, each named", displays.every((display) => realTitles().includes(`Osseo viewer ${display}`)), JSON.stringify(realTitles().filter((title) => /Osseo viewer/.test(title))));
   execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
 
   writeConfig("foreground");
