@@ -504,7 +504,12 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
         return finish("wait", await callGoverned(context, "browser.wait_for", { text: input.text, timeoutMs }), false);
       }
       if (input.window !== undefined) {
-        return finish("wait", await callGoverned(context, "computer.wait_for", { windowAppears: { title: input.window }, timeoutMs }), false);
+        // Part of a title, any case: "Agent Form 1" matches "Agent Form 1 — Mozilla Firefox".
+        const waited = await callGoverned(context, "computer.wait_for", { titleMatches: input.window, timeoutMs });
+        if (waited.ok && (waited.data as { matched?: boolean } | undefined)?.matched === false) {
+          return toolFailure({ tool: "wait", riskLevel: "low", error: { code: "wait_timeout", message: `No window title containing "${input.window.slice(0, 80)}" appeared before the timeout.` }, observations: ["Call windows to see the titles that are open."] });
+        }
+        return finish("wait", waited, false);
       }
       const subject = input.text ?? input.gone!;
       const wantPresent = input.text !== undefined;

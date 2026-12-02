@@ -49,7 +49,8 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
   "visible"` keeps each desktop's window on screen, `execution.backgroundViewer: false` stops the window opening
   by itself; `osseo viewer start --separate` opens one window per agent, as on Windows. Every desktop action works there, including reading
   controls (`ui.*`); apps there run as you, with your settings, and browsers use a profile kept for the background
-  display.
+  display. Snap apps (Firefox, Blender on Ubuntu) work there; Blender starts on its OpenGL backend because the
+  background display has no Vulkan, and Firefox's background profiles skip the first-run pages.
 - On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
   Apps and the agent's browser open there; `osseo viewer start` shows it with Pause, Resume and Stop. Reading
   controls (`ui.*`), pictures and OCR work there. Guide marks (`guide.show`) appear in the viewer, over its

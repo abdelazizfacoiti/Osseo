@@ -56,7 +56,19 @@ function viewerGuideFor(osseoDir: string, desktop: string): NonNullable<LinuxAut
  */
 let recordWrites = 0;
 
-async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined, activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }): Promise<void> {
+/** Removes background records whose display is gone (a server that was killed could not remove its own). */
+async function pruneDeadBackgroundRecords(osseoDir: string): Promise<void> {
+  const live = (display: unknown): boolean => typeof display === "string" && (!/^:\d+$/.test(display) || existsSync(`/tmp/.X11-unix/X${display.slice(1)}`));
+  const directory = path.join(osseoDir, "run", "background-displays");
+  for (const name of (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.endsWith(".json"))) {
+    const file = path.join(directory, name);
+    try { if (!live((JSON.parse(await readFile(file, "utf8")) as { display?: unknown }).display)) await rm(file, { force: true }); } catch { /* Being written. */ }
+  }
+  const latest = path.join(osseoDir, "run", "background-display.json");
+  try { if (!live((JSON.parse(await readFile(latest, "utf8")) as { display?: unknown }).display)) await rm(latest, { force: true }); } catch { /* None. */ }
+}
+
+async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined, activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }, hostWindowPid?: number): Promise<void> {
   const directory = path.join(osseoDir, "run", "background-displays");
   const own = path.join(directory, `${sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120)}.json`);
   const latest = path.join(osseoDir, "run", "background-display.json");
@@ -69,7 +81,8 @@ async function writeBackgroundRecord(osseoDir: string, sessionId: string, displa
   };
   if (display !== undefined) {
     // The viewer shows `activity` under the agent's tile: a short public label (as on the task card), never typed text.
-    await write(own, { display, sessionId, ...(activity === undefined ? {} : { activity }) });
+    // hostWindowPid: the hidden display's holder window, which `osseo viewer show|hide` signals (Take control).
+    await write(own, { display, sessionId, ...(hostWindowPid === undefined ? {} : { hostWindowPid }), ...(activity === undefined ? {} : { activity }) });
     if (activity === undefined) await write(latest, { display });
     return;
   }
@@ -379,7 +392,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   let tileWrites: Promise<void> = Promise.resolve();
   const writeTile = (display: string | undefined, activity: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }): void => {
     if (display === undefined) return;
-    tileWrites = tileWrites.then(() => ((backgroundDisplay?.display ?? hiddenDesktop?.name) === display ? writeBackgroundRecord(config.osseoDir, sessionId, display, activity) : undefined)).catch(() => undefined);
+    tileWrites = tileWrites.then(() => ((backgroundDisplay?.display ?? hiddenDesktop?.name) === display ? writeBackgroundRecord(config.osseoDir, sessionId, display, activity, backgroundDisplay?.hostWindowPid) : undefined)).catch(() => undefined);
   };
   const releaseSlot = (): void => {
     if (profileSlot !== undefined) { try { releaseProfileSlot(config.osseoDir, sessionId, profileSlot); } catch { /* A leftover lock frees itself when this process ends. */ } }
@@ -403,8 +416,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;
     desktopContext.env = started.env;
+    await pruneDeadBackgroundRecords(config.osseoDir).catch(() => undefined);
     // The viewer reads this to find the display; it holds only the display name.
-    await writeBackgroundRecord(config.osseoDir, sessionId, started.display).catch(() => undefined);
+    await writeBackgroundRecord(config.osseoDir, sessionId, started.display, undefined, started.hostWindowPid).catch(() => undefined);
     if (executionNow.backgroundViewer !== false) openAgentsViewer();
   };
   /**

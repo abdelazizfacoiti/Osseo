@@ -171,11 +171,53 @@ export async function findScreenTextMatches(
   const dx = region?.x ?? 0;
   const dy = region?.y ?? 0;
   const shift = (box: { x: number; y: number; width: number; height: number }) => ({ ...box, x: box.x + dx, y: box.y + dy });
-  const matches = data.textItems
+  // OCR gives single words; a query of several words is also matched against the words joined along each line.
+  const items = /\s/.test(query.trim()) ? [...data.textItems, ...ocrPhrases(data.textItems)] : data.textItems;
+  const matches = items
     .filter((item) => input.match === "exact" ? item.text.toLowerCase() === query : item.text.toLowerCase().includes(query))
     .slice(0, input.limit ?? 20)
     .map((item) => ({ ...item, screenBounds: shift(item.bounds), screenCenter: { x: item.center.x + dx, y: item.center.y + dy }, coordinateSpace: "screen" as const }));
   return toolSuccess({ tool: "vision.find_text_on_screen", riskLevel: "low", data: { activeWindow: current.activeWindow, matches, warnings: [...data.warnings, "Coordinates are absolute screen suggestions only; revalidate active-window context before any click."], truncated: data.truncated }, observations: ["Captured fresh local OCR suggestions; no click occurred."] });
+}
+
+type OcrItem = { text: string; bounds: { x: number; y: number; width: number; height: number }; center: { x: number; y: number } };
+
+/**
+ * Words on one line joined into runs: neighbours whose centers are within half a word's height vertically and whose
+ * gap is under two heights. Each run keeps the union box, so a match on "Edit Mode" still has a place to point at.
+ */
+export function ocrPhrases<T extends OcrItem>(words: readonly T[]): T[] {
+  const sorted = [...words].sort((a, b) => a.center.y - b.center.y || a.bounds.x - b.bounds.x);
+  const lines: T[][] = [];
+  for (const word of sorted) {
+    const line = lines.find((candidate) => {
+      const last = candidate[candidate.length - 1]!;
+      return Math.abs(last.center.y - word.center.y) <= Math.max(last.bounds.height, word.bounds.height) / 2;
+    });
+    if (line === undefined) lines.push([word]); else line.push(word);
+  }
+  const phrases: T[] = [];
+  for (const line of lines) {
+    line.sort((a, b) => a.bounds.x - b.bounds.x);
+    let run: T[] = [];
+    const flush = (): void => {
+      if (run.length > 1) {
+        const x = Math.min(...run.map((w) => w.bounds.x));
+        const y = Math.min(...run.map((w) => w.bounds.y));
+        const right = Math.max(...run.map((w) => w.bounds.x + w.bounds.width));
+        const bottom = Math.max(...run.map((w) => w.bounds.y + w.bounds.height));
+        phrases.push({ ...run[0]!, text: run.map((w) => w.text).join(" "), bounds: { x, y, width: right - x, height: bottom - y }, center: { x: Math.round((x + right) / 2), y: Math.round((y + bottom) / 2) } });
+      }
+      run = [];
+    };
+    for (const word of line) {
+      const last = run[run.length - 1];
+      if (last !== undefined && word.bounds.x - (last.bounds.x + last.bounds.width) > 2 * Math.max(last.bounds.height, word.bounds.height)) flush();
+      run.push(word);
+    }
+    flush();
+  }
+  return phrases;
 }
 
 export function createVisionTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {

@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { captureDisplayFrame, hideHostWindow, isValidDisplay, showHostWindow } from "@osseo/os-linux";
+import { captureDisplayFrame, hideHostWindow, isValidDisplay, showHostWindow, signalHostWindow } from "@osseo/os-linux";
 import { parseFlags } from "./flags.js";
 import { WINDOWS_VIEWER_SCRIPT } from "@osseo/app-overlay";
 import { createHiddenDesktop, HIDDEN_DESKTOP_NAME } from "@osseo/os-windows";
@@ -33,6 +34,8 @@ export interface ViewerDeps {
   env?: NodeJS.ProcessEnv;
   /** Test seam: defaults to this machine. */
   platform?: NodeJS.Platform;
+  /** Whether a recorded display still runs (default: its X socket exists). */
+  displayLive?: (display: string) => boolean;
 }
 
 interface PidRecord { pid: number; framesPid?: number; display: string; startedAt: string }
@@ -109,7 +112,25 @@ async function runningViewers(agentHome: string, alive: (pid: number) => boolean
  * The background displays the servers started: one record per session in run/background-displays/, and
  * run/background-display.json (the newest) for servers from before several displays were recorded.
  */
-async function recordedDisplays(agentHome: string): Promise<string[]> {
+/** A Linux display is live while its X socket exists; a record left by a server that died names a dead one. */
+function displayLive(display: string): boolean {
+  const match = /^:(\d+)$/.exec(display);
+  return match === null || existsSync(`/tmp/.X11-unix/X${match[1]}`);
+}
+
+/** The pid of a recorded display's holder window (hidden displays only), from its server's record. */
+async function recordedHostWindowPid(agentHome: string, display: string): Promise<number | undefined> {
+  const directory = path.join(runDir(agentHome), "background-displays");
+  for (const name of (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.endsWith(".json"))) {
+    try {
+      const value = JSON.parse(await readFile(path.join(directory, name), "utf8")) as { display?: unknown; hostWindowPid?: unknown };
+      if (value.display === display && typeof value.hostWindowPid === "number") return value.hostWindowPid;
+    } catch { /* Being written. */ }
+  }
+  return undefined;
+}
+
+async function recordedDisplays(agentHome: string, live: (display: string) => boolean = displayLive): Promise<string[]> {
   const displays: string[] = [];
   const directory = path.join(runDir(agentHome), "background-displays");
   for (const name of (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.endsWith(".json")).sort()) {
@@ -122,7 +143,7 @@ async function recordedDisplays(agentHome: string): Promise<string[]> {
     const value = JSON.parse(await readFile(path.join(runDir(agentHome), "background-display.json"), "utf8")) as { display?: unknown };
     if (typeof value.display === "string" && !displays.includes(value.display)) displays.push(value.display);
   } catch { /* None recorded. */ }
-  return displays;
+  return displays.filter(live);
 }
 
 export async function viewerCommand(args: string[], agentHome: string, deps: ViewerDeps = {}): Promise<Output> {
@@ -132,15 +153,23 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
 
   if (action === "start") {
     const asked = parsed.values.get("display");
-    const displays = asked === undefined ? await recordedDisplays(agentHome) : [asked];
+    const displays = asked === undefined ? await recordedDisplays(agentHome, deps.displayLive) : [asked];
     if (displays.length === 0) return fail("viewer start", "no_display: no background display is running (set execution.placement to background), or pass --display :N");
     const windows = (deps.platform ?? process.platform) === "win32";
     if (!windows && asked === undefined && !parsed.flags.has("separate")) {
       for (const display of displays) if (!isValidDisplay(display)) return fail("viewer start", "bad_display: use a value like :90");
       await rm(stopPath(agentHome), { force: true });
-      const existing = await runningViewer(agentHome, ALL, alive);
-      if (existing !== undefined) return fail("viewer start", `viewer_already_running (pid ${existing.pid}); stop it with: osseo viewer stop`);
-      const grid = await startLinuxGrid(agentHome, deps);
+      // Several agents' servers may ask at the same moment: one start at a time, under an exclusive lock file.
+      const lock = path.join(runDir(agentHome), "viewer-start.lock");
+      if (!(await takeStartLock(lock))) return fail("viewer start", "viewer_already_running: another start is under way");
+      let grid: Output;
+      try {
+        const existing = await runningViewer(agentHome, ALL, alive);
+        if (existing !== undefined) return fail("viewer start", `viewer_already_running (pid ${existing.pid}); stop it with: osseo viewer stop`);
+        grid = await startLinuxGrid(agentHome, deps);
+      } finally {
+        await rm(lock, { force: true });
+      }
       if (!grid.ok) return grid;
       const pid = (grid.data as { pid: number }).pid;
       return { ok: true, command: "viewer start", data: { running: true, pid, display: ALL, displays, viewers: [{ pid, display: ALL }] } };
@@ -179,8 +208,12 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     // `show`: bring one agent's background desktop in front of the person so they can use it themselves (the
     // viewer's Take control); `hide`: put it away again. Only displays an Osseo server recorded.
     const display = parsed.values.get("display") ?? "";
-    if (!isValidDisplay(display) || !(await recordedDisplays(agentHome)).includes(display)) return fail(`viewer ${action}`, "unknown_display: not a background display Osseo started");
-    const done = action === "show" ? await showHostWindow(display, deps.env ?? process.env) : await hideHostWindow(display, deps.env ?? process.env);
+    if (!isValidDisplay(display) || !(await recordedDisplays(agentHome, deps.displayLive)).includes(display)) return fail(`viewer ${action}`, "unknown_display: not a background display Osseo started");
+    const env = deps.env ?? process.env;
+    const holder = await recordedHostWindowPid(agentHome, display);
+    const done = holder !== undefined
+      ? await signalHostWindow(holder, display, action === "show", env)
+      : action === "show" ? await showHostWindow(display, env) : await hideHostWindow(display, env);
     return done ? { ok: true, command: `viewer ${action}`, data: { display, shown: action === "show" } } : fail(`viewer ${action}`, "window_not_found");
   }
 
@@ -204,6 +237,23 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
   }
 
   return fail("viewer", "usage: osseo viewer start [--display :N] [--separate] | show|hide --display :N | stop | status");
+}
+
+/** Creates the lock file exclusively; a lock older than 15 s (a start that died) is taken over. */
+async function takeStartLock(lock: string): Promise<boolean> {
+  for (let tries = 0; tries < 2; tries += 1) {
+    try {
+      const handle = await open(lock, "wx", 0o600);
+      await handle.writeFile(`${process.pid}\n`);
+      await handle.close();
+      return true;
+    } catch {
+      const age = await stat(lock).then((info) => Date.now() - info.mtimeMs).catch(() => 0);
+      if (age < 15_000) return false;
+      await rm(lock, { force: true });
+    }
+  }
+  return false;
 }
 
 /** Linux: one window for every agent's display, and one frame loop that pictures each recorded display. */

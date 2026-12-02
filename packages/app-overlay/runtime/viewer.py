@@ -116,7 +116,9 @@ def recorded_agents(agent_home):
                 record = json.load(handle)
             display = record.get("display")
             activity = record.get("activity")
-            if isinstance(display, str) and display not in found:
+            # A record left by a server that died names a display whose X socket is gone: no tile for it.
+            live = not display.startswith(":") or os.path.exists(f"/tmp/.X11-unix/X{display[1:]}") if isinstance(display, str) else False
+            if isinstance(display, str) and live and display not in found:
                 found[display] = activity if isinstance(activity, dict) else None
         except (OSError, ValueError, AttributeError):
             pass

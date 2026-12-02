@@ -306,7 +306,7 @@ describe("open, windows, wait, ask, steps, status", () => {
     await call("wait", { window: "Save As" });
     expect(calls).toEqual([
       { name: "browser.wait_for", input: { text: "Saved", timeoutMs: 3000 } },
-      { name: "computer.wait_for", input: { windowAppears: { title: "Save As" }, timeoutMs: 10000 } }
+      { name: "computer.wait_for", input: { titleMatches: "Save As", timeoutMs: 10000 } }
     ]);
   });
 

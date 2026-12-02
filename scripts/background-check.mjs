@@ -82,8 +82,10 @@ try {
   let refusal = { ok: true };
   for (const id of theirs) { refusal = await a("see", { window: id }); if (refusal.error?.code === "window_on_person_screen") break; }
   check("see on a window from the person's screen says it is out of reach", refusal.error?.code === "window_on_person_screen", why(refusal));
-  const hostState = (display) => { try { const id = execFileSync("xdotool", ["search", "--name", `^Osseo background desktop ${display}$`], { encoding: "utf8" }).trim().split("\n")[0]; return execFileSync("xprop", ["-id", id, "_NET_WM_STATE"], { encoding: "utf8" }); } catch { return "missing"; } };
-  check("the background display's own window stays hidden (minimized, out of the dock)", /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)) && /SKIP_TASKBAR/.test(hostState(displayA)), hostState(displayA));
+  // Hidden: the display draws into an unmapped holder window the window manager never manages.
+  const hostState = (display) => { try { const id = execFileSync("xdotool", ["search", "--name", `^Osseo background desktop ${display}$`], { encoding: "utf8" }).trim().split("\n")[0]; return /IsViewable/.test(execFileSync("xwininfo", ["-id", id], { encoding: "utf8" })) ? "shown" : "_NET_WM_STATE_HIDDEN"; } catch { return "missing"; } };
+  const managed = () => { try { return execFileSync("wmctrl", ["-l"], { encoding: "utf8" }).split("\n").filter((line) => line.includes(`Osseo background desktop ${displayA}`)).length; } catch { return -1; } };
+  check("the background display's own window stays hidden (never mapped, not managed by the window manager)", hostState(displayA) === "_NET_WM_STATE_HIDDEN" && managed() === 0, `${hostState(displayA)} managed=${managed()}`);
   let autoViewer = false;
   for (let i = 0; i < 20 && !autoViewer; i += 1) { await sleep(300); autoViewer = realTitles().includes("Osseo agents"); }
   check("the Osseo agents window opens by itself", autoViewer, JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
