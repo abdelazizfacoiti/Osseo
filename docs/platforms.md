@@ -45,8 +45,8 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 - On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
   Apps and the agent's browser open there; `osseo viewer start` shows it with Pause, Resume and Stop. Reading
   controls (`ui.*`), pictures and OCR work there. Guide marks (`guide.show`) appear in the viewer, over its
-  picture of that desktop. Of key combinations only Ctrl+A, C, X, V
-  and Z reach the app there; others are refused. Opening a URL in your default browser is refused: the agent uses its
+  picture of that desktop; with `waitForClick`, your click on a marked box in the viewer goes to the app. Key combinations reach the app there; Windows-key
+  shortcuts are refused, because they belong to your own desktop's shell. Opening a URL in your default browser is refused: the agent uses its
   own browser.
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:
   it works, but it is slower and less exact than numbered controls.
