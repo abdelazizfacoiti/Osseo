@@ -93,6 +93,23 @@ try {
     check("see reads the hidden app by UI Automation, not OCR", looked.ok === true && looked.data?.source === "accessibility", why(looked));
     const menu = await call("ui.find", { query: "File" });
     check("ui.find finds a control there", menu.ok === true && (menu.data?.candidates?.length ?? 0) > 0, why(menu));
+    const outline = await call("screen.read", {});
+    check("screen.read reads it", outline.ok === true, why(outline));
+    const waited = await call("wait", { text: "replaced", timeoutMs: 8_000 });
+    check("wait sees the app's text", waited.ok === true && waited.data?.matched === true, why(waited));
+    const clip = await call("clipboard.set", { text: "from the clipboard" });
+    const clipBack = await call("clipboard.get", {});
+    check("the clipboard works there (kept apart from the person's)", clip.ok === true && (clipBack.ok === true || clipBack.error?.code === "confirmation_required"), `${why(clip)} ${why(clipBack)}`);
+    const bounds = (await call("windows")).data?.windows?.find((window) => window.windowId === pad.windowId)?.bounds;
+    const scrolled = await call("scroll", { direction: "down", amount: 2 });
+    check("scroll works there", scrolled.ok === true, why(scrolled));
+    const dragged = bounds === undefined ? { ok: false, error: { code: "no_bounds", message: "" } } : await call("drag", { fromX: bounds.x + 40, fromY: bounds.y + 120, toX: bounds.x + 200, toY: bounds.y + 120, space: "screen" });
+    check("drag works there", dragged.ok === true, why(dragged));
+    const pointer = bounds === undefined ? { ok: false, error: { code: "no_bounds", message: "" } } : await call("desktop.pointer", { action: "move_mouse", x: bounds.x + 100, y: bounds.y + 100, activeWindow: { windowId: pad.windowId } });
+    check("desktop.pointer works there", pointer.ok === true, why(pointer));
+    const guide = await call("guide.show", { steps: [{ label: "File", text: "The File menu" }] });
+    console.log(`NOTE  guide.show: ${guide.ok === true ? "shown" : why(guide)}`);
+    await call("guide.clear", {});
   }
 
   const web = await call("open", { url: pathToFileURL(page).href });
@@ -118,6 +135,22 @@ try {
     const listed = await call2("windows");
     check("a second agent gets its own hidden desktop", records() === 2 && listed.ok === true, `records=${records()} ${why(listed)}`);
     check("the second agent does not see the first one's windows", !(listed.data?.windows ?? []).some((window) => /notepad|Saved Ada/i.test(window.title ?? "")), JSON.stringify(listed.data?.windows?.map((window) => window.title)));
+    // Both agents act at the same time: the first types into its Notepad while the second opens its own app.
+    const [typedA, openedB] = await Promise.all([
+      pad === undefined ? Promise.resolve({ ok: false, error: { code: "no_pad", message: "" } }) : call("desktop.type_text", { text: " and more", activeWindow: { windowId: pad.windowId } }),
+      call2("open", { app: "notepad.exe" })
+    ]);
+    let padB;
+    for (let i = 0; i < 40 && padB === undefined; i += 1) { await sleep(500); padB = (await call2("windows")).data?.windows?.find((window) => /notepad/i.test(window.title ?? "")); }
+    const aPads = ((await call("windows")).data?.windows ?? []).filter((window) => /notepad/i.test(window.title ?? "")).length;
+    check("both agents act at the same time, each on its own desktop", typedA.ok === true && openedB.ok === true && padB !== undefined && aPads === 1, `${why(typedA)} ${why(openedB)} padB=${padB !== undefined} aPads=${aPads}`);
+    if (padB !== undefined) {
+      const typedB = await call2("desktop.type_text", { text: "second agent", activeWindow: { windowId: padB.windowId } });
+      await sleep(600);
+      const readB = await call2("vision.find_text_on_screen", { query: "second" });
+      const readA = await call("vision.find_text_on_screen", { query: "second" });
+      check("each agent's typing lands only on its own desktop", typedB.ok === true && (readB.data?.matches?.length ?? 0) > 0 && (readA.data?.matches?.length ?? 0) === 0, `${why(typedB)} b=${readB.data?.matches?.length} a=${readA.data?.matches?.length}`);
+    }
   } finally {
     await second.close().catch(() => undefined);
   }
