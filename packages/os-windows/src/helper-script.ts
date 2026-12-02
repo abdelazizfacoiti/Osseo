@@ -384,7 +384,8 @@ function Get-UiaRoots([string]$method, $p) {
   if ((Get-StrParam $p 'desktop' '').Length -gt 0) {
     if ($method -eq 'uia.textAtPoint' -or $null -ne (Get-HelperParam $p 'elementId')) { return @() }
     [long]$hidden = 0
-    if (-not [long]::TryParse((Get-StrParam $p 'hwnd' ''), [ref]$hidden) -or -not [AhNative.Native]::IsWindow([IntPtr]$hidden)) { Throw-HelperError 'window_gone' 'That window no longer exists.' }
+    # IsWindow answers false for another desktop's window, so only the form is checked; Osseo checked the window.
+    if (-not [long]::TryParse((Get-StrParam $p 'hwnd' ''), [ref]$hidden) -or $hidden -le 0) { Throw-HelperError 'bad_window' 'A window handle is required.' }
     return @($hidden)
   }
   if ($method -eq 'uia.textAtPoint') {
