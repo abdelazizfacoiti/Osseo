@@ -228,11 +228,9 @@ try {
   for (let i = 0; i < 20 && !gone; i += 1) { await sleep(500); gone = !/Osseo viewer/.test(realScreenTitles()); }
   check("viewer stop closes it", gone);
 
-  // Changing config.json switches the running session back to the person's screen at the next call.
-  writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "foreground" }, overlay: { mode: "off" }, approvals: { chat: false } }));
-  await sleep(1200);
-  const switched = await call("windows");
-  check("changing config.json switches to the person's screen", (switched.observations ?? []).some((line) => /Placement changed to foreground/.test(line)) && !existsSync(path.join(home, "run", "background-display.json")), why(switched));
+  // Asking for foreground moves the running session back to the person's screen.
+  const switched = await call("status", { placement: "foreground" });
+  check("status { placement: foreground } moves the session to the person's screen", switched.data?.placement === "foreground" && (switched.observations ?? []).some((line) => /now works on the person's screen/.test(line)) && !existsSync(path.join(home, "run", "background-display.json")), why(switched));
 } catch (error) {
   check("harness", false, error instanceof Error ? error.message : String(error));
 } finally {

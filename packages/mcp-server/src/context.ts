@@ -190,6 +190,11 @@ export interface OsseoRuntimeInfo {
 }
 
 export interface OsseoMcpContext {
+  /** This session's placement: switch it (the result is a note for the agent) and report it with the display. */
+  setPlacement?: (placement: "background" | "foreground") => Promise<string | undefined>;
+  placementInfo?: () => { placement: "background" | "foreground"; display?: string };
+  /** Background placement on Linux: the windows on the person's own screen (out of reach; listed so the agent can say so). */
+  personScreenWindows?: () => Promise<Array<{ windowId: string; title?: string; appName?: string }>>;
   sessionId: string;
   runtime?: OsseoRuntimeInfo;
   config: OsseoConfig;

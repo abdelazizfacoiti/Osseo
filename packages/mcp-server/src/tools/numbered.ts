@@ -1,3 +1,4 @@
+import { personScreenRefusal } from "../person-screen.js";
 import { HANDOFF_KINDS, toolFailure, toolSuccess, type ToolResult } from "@osseo/core";
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
@@ -266,7 +267,7 @@ const stepsInput = z.object({
   returnScreenshot: z.enum(["none", "region", "window"]).optional(),
   ...exec
 }).strict();
-const statusInput = z.object({ ...exec }).strict();
+const statusInput = z.object({ placement: z.enum(["foreground", "background"]).optional(), ...exec }).strict();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -471,8 +472,21 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
     properties: { focus: { type: "string", description: "Window id to bring to the front." } },
     summary: "List or focus windows",
     async handler(input, context) {
-      if (input.focus !== undefined) return finish("windows", await callGoverned(context, "window.focus", { windowId: input.focus, ...passArgs(input) }), true);
-      return finish("windows", await callGoverned(context, "window.list", { includeTitles: true, limit: 100 }), false);
+      if (input.focus !== undefined) {
+        const focused = await callGoverned(context, "window.focus", { windowId: input.focus, ...passArgs(input) });
+        if (!focused.ok) { const refusal = await personScreenRefusal(context, "windows", input.focus); if (refusal !== undefined) return refusal; }
+        return finish("windows", focused, true);
+      }
+      const listed = finish("windows", await callGoverned(context, "window.list", { includeTitles: true, limit: 100 }), false);
+      if (!listed.ok || context.placementInfo?.().placement !== "background" || context.personScreenWindows === undefined) return listed;
+      // In background the list is this session's display; the person's own windows are named so the agent knows they exist.
+      const theirs = (await context.personScreenWindows().catch(() => [])).filter((window) => !/^Osseo (background desktop|agents|viewer)\b/.test(window.title ?? ""));
+      if (theirs.length === 0) return listed;
+      return {
+        ...listed,
+        data: { ...(listed.data as object), onPersonScreen: theirs.slice(0, 30).map((window) => ({ title: (window.title ?? "").slice(0, 120), ...(window.appName === undefined ? {} : { app: window.appName }) })) },
+        observations: [...listed.observations, `${theirs.length} window${theirs.length === 1 ? " is" : "s are"} on the person's screen (onPersonScreen), out of reach from this background session. Open the app or site here, or ask the person before calling status { placement: "foreground" }.`]
+      };
     }
   });
 
@@ -540,13 +554,20 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
 
   const status = define({
     name: "status",
-    description: "Reports whether the agent is stopped, paused or in a takeover, and the active task.",
+    description: "Reports whether the agent is stopped, paused or in a takeover, the active task, and where this session works (placement). placement: \"background\" moves this session to its own hidden display (only when the person asks for background work); \"foreground\" brings it back to the person's screen.",
     riskLevel: "low",
     schema: statusInput,
-    properties: {},
+    properties: { placement: { type: "string", enum: ["foreground", "background"], description: "Move this session: background (its own hidden display) or foreground (the person's screen)." } },
     summary: "Read status",
-    async handler(_input, context) {
-      const result = await finish("status", await callGoverned(context, "agent.status", {}), false);
+    async handler(input, context) {
+      const switched = input.placement === undefined || context.setPlacement === undefined ? undefined : await context.setPlacement(input.placement);
+      const status = await finish("status", await callGoverned(context, "agent.status", {}), false);
+      const where = context.placementInfo?.();
+      const result: ToolResult = where === undefined || !status.ok ? status : {
+        ...status,
+        data: { ...(status.data as object), placement: where.placement, ...(where.display === undefined ? {} : { display: where.display }) },
+        observations: [...(switched === undefined ? [] : [switched]), ...status.observations, where.placement === "background" ? "This session works in the background: windows on the person's screen are out of reach." : "This session works on the person's screen."]
+      };
       const blocked = await desktopBlocked(context);
       if (blocked === undefined || !result.ok) return result;
       return { ...result, data: { ...(result.data as object), desktop: { available: false, code: DESKTOP_BLOCKED_CODE, reason: blocked } }, observations: [...result.observations, blocked] };

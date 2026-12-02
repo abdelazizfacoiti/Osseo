@@ -120,6 +120,21 @@ async function configPath(): Promise<Output> {
   }
   return { ok: true, command: "config path", data: lines.join("\n"), warnings };
 }
+/**
+ * `osseo placement [foreground|background]`: shows or sets where new agent sessions start. A running session keeps
+ * its own placement (the agent changes it with status { placement } when the person asks).
+ */
+async function placementCommand(value: string | undefined): Promise<Output> {
+  const file = existsSync(publicConfig) ? publicConfig : legacyConfigPath(home);
+  const current = await readJson(file) ?? {};
+  const execution = (typeof current.execution === "object" && current.execution !== null && !Array.isArray(current.execution) ? current.execution : {}) as Record<string, unknown>;
+  const now = execution.placement === "background" ? "background" : "foreground";
+  if (value === undefined) return { ok: true, command: "placement", data: { placement: now, note: "New agent sessions start here. A running session keeps its own; ask the agent to work in the background or on your screen to move it." } };
+  if (value !== "foreground" && value !== "background") return fail("placement", "usage: osseo placement [foreground|background]");
+  const next = { ...current, execution: { ...execution, placement: value } };
+  await safeWrite(file, JSON.stringify(next, null, 2) + "\n");
+  return { ok: true, command: "placement", data: { placement: value, previous: now, note: "New agent sessions start here. Sessions already running keep their placement." } };
+}
 async function configShow(): Promise<Output> { return { ok: true, command: "config show", data: redact(await configObject()) }; }
 async function setup(flags: ReturnType<typeof parseFlags>): Promise<Output> {
   try {
@@ -822,6 +837,7 @@ async function main(): Promise<number> {
     else if (top === "permissions") result = await permissionsCommand();
     else if (top === "sessions") result = await sessionsCommand();
     else if (top === "integrations") result = await integrationsCommand(sub, args);
+    else if (top === "placement") result = await placementCommand(sub);
     else if (top === "config") result = sub === "validate" ? await configValidate() : sub === "path" ? await configPath() : await configShow();
     else if (top === "update") result = await update(args);
     else if (top === "uninstall") result = await uninstall(args);

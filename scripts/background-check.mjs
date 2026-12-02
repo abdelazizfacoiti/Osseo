@@ -2,7 +2,10 @@
 /*
  * Background placement on Linux, end to end, through the built server:
  *
- * - a running session switches to background when config.json changes, and back, with no restart;
+ * - a running session moves to background when the agent asks (status { placement }), and back, with no restart;
+ *   other sessions and later edits of config.json do not move it;
+ * - windows on the person's screen are named and refused with window_on_person_screen;
+ * - background browsers use stable profile slots (background-1, ...), so a login is kept for the next session;
  * - a desktop app opens on the background display, gets the keyboard, and is read and driven by number through
  *   its accessibility tree (see, click, type, key, ui.tree), which reaches only the background display's apps;
  * - the agent's browser fills a form there;
@@ -70,11 +73,15 @@ try {
   const first = await a("status");
   check("session A starts on the person's screen", first.ok === true && !existsSync(path.join(home, "run", "background-display.json")), why(first));
 
-  writeConfig("background");
-  await sleep(1_200);
-  const switched = await a("windows");
-  check("changing config.json switches the running session to background", switched.ok === true && (switched.observations ?? []).some((line) => /Placement changed to background/.test(line)) && records().length === 1, why(switched));
+  const switched = await a("status", { placement: "background" });
+  check("asking for background moves the running session there", switched.ok === true && switched.data?.placement === "background" && (switched.observations ?? []).some((line) => /now works in the background/.test(line)) && records().length === 1, why(switched));
   const displayA = records()[0];
+  const theirs = (() => { try { return execFileSync("xdotool", ["search", "--onlyvisible", "--name", "."], { encoding: "utf8" }).split("\n").filter(Boolean); } catch { return []; } })();
+  const listedA = await a("windows");
+  check("windows names the person's own windows as out of reach", (listedA.data?.onPersonScreen?.length ?? 0) > 0 && (listedA.observations ?? []).some((line) => /on the person's screen/.test(line)), why(listedA));
+  let refusal = { ok: true };
+  for (const id of theirs) { refusal = await a("see", { window: id }); if (refusal.error?.code === "window_on_person_screen") break; }
+  check("see on a window from the person's screen says it is out of reach", refusal.error?.code === "window_on_person_screen", why(refusal));
   const hostState = (display) => { try { const id = execFileSync("xdotool", ["search", "--name", `^Osseo background desktop ${display}$`], { encoding: "utf8" }).trim().split("\n")[0]; return execFileSync("xprop", ["-id", id, "_NET_WM_STATE"], { encoding: "utf8" }); } catch { return "missing"; } };
   check("the background display's own window stays hidden (minimized, out of the dock)", /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)) && /SKIP_TASKBAR/.test(hostState(displayA)), hostState(displayA));
   let autoViewer = false;
@@ -165,7 +172,9 @@ try {
 
   // A second agent: its own session, its own display, at the same time.
   const b = await connect("background-check-b");
-  const bStatus = await b("windows");
+  const bFirst = await b("status");
+  check("a new session starts on the person's screen even while another works in background", bFirst.data?.placement === "foreground" && records().length === 1, why(bFirst));
+  const bStatus = await b("status", { placement: "background" });
   const displays = records();
   check("a second session gets its own background display", bStatus.ok === true && displays.length === 2 && new Set(displays).size === 2, JSON.stringify(displays));
   const bOpened = await b("open", { app: "gnome-calculator" });
@@ -186,6 +195,8 @@ try {
   check("Take control shows the agent's desktop and hides it again", shown.shown === true && !/_NET_WM_STATE_HIDDEN/.test(shownState) && /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)), `${JSON.stringify(shown)} ${shownState}`);
   const pictures = () => displays.filter((display) => existsSync(path.join(home, "run", "viewer", display.replace(/[^A-Za-z0-9-]/g, ""), "frame.png")));
   for (let i = 0; i < 20 && pictures().length < displays.length; i += 1) await sleep(500);
+  const slot = (n) => { try { return readFileSync(path.join(home, "run", "background-slots", `${n}.lock`), "utf8"); } catch { return ""; } };
+  check("each background session holds its own browser profile slot", slot(1) !== "" && slot(2) !== "" && slot(1) !== slot(2) && existsSync(path.join(home, "browser", "profiles", "background-1")), `${slot(1)} | ${slot(2)}`);
   check("one window shows every agent", viewer.running === true && (viewer.viewers ?? []).length === 1 && viewer.display === "all" && realTitles().includes("Osseo agents"), JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
   check("that window gets a picture of each agent's display", pictures().length === displays.length, JSON.stringify(pictures()));
   execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
@@ -197,10 +208,14 @@ try {
   check("viewer start --separate opens one window per display, each named", displays.every((display) => realTitles().includes(`Osseo viewer ${display}`)), JSON.stringify(realTitles().filter((title) => /Osseo viewer/.test(title))));
   execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
 
-  writeConfig("foreground");
+  const back = await a("status", { placement: "foreground" });
+  check("asking for foreground moves the session back to the person's screen", back.data?.placement === "foreground" && (back.observations ?? []).some((line) => /now works on the person's screen/.test(line)) && !records().includes(displayA), `${why(back)} records=${JSON.stringify(records())}`);
+  check("its profile slot is free again for the next background session", slot(1) === "", slot(1));
+  writeConfig("background");
   await sleep(1_200);
-  const back = await a("status");
-  check("changing config.json back switches to the person's screen", (back.observations ?? []).some((line) => /Placement changed to foreground/.test(line)) && !records().includes(displayA), `${why(back)} records=${JSON.stringify(records())}`);
+  const stays = await a("status");
+  check("editing config.json does not move a running session", stays.data?.placement === "foreground", why(stays));
+  writeConfig("foreground");
 } catch (error) {
   check("harness", false, error instanceof Error ? error.stack : String(error));
 } finally {

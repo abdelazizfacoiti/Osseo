@@ -1,5 +1,6 @@
 import { triggerReplay } from "./replay-trigger.js";
 import { existsSync } from "node:fs";
+import { claimProfileSlot, releaseProfileSlot } from "./background-slots.js";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { ensurePrivateDirectory } from "@osseo/core";
 import { createScreenTools } from "./tools/screen.js";
@@ -212,7 +213,7 @@ const SERVER_INSTRUCTIONS =
   "Osseo is a universal local automation host. It provides desktop automation, file operations, shell commands, vision/OCR, and window management. Use GUI click/type as fallback when policy allows. Routine local actions execute directly. Consequential actions such as external sends/uploads, deletes, private-data reads, and financial effects require an exact dry-run preview and single-use confirmation token. Stop, takeover, and pause flags halt new state-changing calls. For fast decisions, inspect once, act, then verify; avoid repeating unchanged discovery.";
 
 const DESKTOP_INSTRUCTIONS =
-  "Osseo gives an agent a permissioned body on a real computer. Loop: see (numbered list of what is on screen), act by number with click, type, key, scroll or drag, then see again. For web tasks open a url in the agent's own browser. Use guide.show for sensitive apps and ask for logins. Sends, uploads, deletes and payments return confirmation_required: repeat the same call with the confirmationToken after the person approves. Stop, takeover and pause flags halt actions.";
+  "Osseo gives an agent a permissioned body on a real computer. Loop: see (numbered list of what is on screen), act by number with click, type, key, scroll or drag, then see again. For web tasks open a url in the agent's own browser. Use guide.show for sensitive apps and ask for logins. Sends, uploads, deletes and payments return confirmation_required: repeat the same call with the confirmationToken after the person approves. Stop, takeover and pause flags halt actions. Work happens on the person's screen unless they ask for background work: then call status { placement: \"background\" } for this session only.";
 
 let lastApprovalSignalAt = 0;
 let lastOverlaySignalAt = 0;
@@ -361,15 +362,17 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   await ensurePolicyFile(config.osseoDir).catch(() => undefined);
   const sessionId = options.sessionId ?? createSessionId();
   // Background placement: all desktop work happens on a nested display (Linux) or a hidden desktop (Windows).
-  // If it cannot start, fail loudly: quietly acting on the person's screen is what they asked to avoid. The
-  // placement is read again before each call (syncPlacement below), so changing it in config.json takes effect
-  // in a running session without a restart.
+  // If it cannot start, fail loudly: quietly acting on the person's screen is what they asked to avoid.
+  // config.json gives only the starting placement; a running session changes its own with `status { placement }`,
+  // and no other session moves with it.
   let backgroundDisplay: Extract<Awaited<ReturnType<typeof startBackgroundDisplay>>, { ok: true }> | undefined;
   let hiddenDesktop: HiddenDesktop | undefined;
   // Desktop commands read env from this object on every call, so switching placement only changes it.
   const desktopContext: { osseoDir: string; env?: NodeJS.ProcessEnv } = { osseoDir: config.osseoDir };
-  const backgroundProfile = (): string => `agent-background-${(backgroundDisplay?.display ?? hiddenDesktop?.name ?? "").replace(/[^A-Za-z0-9-]/g, "")}`;
-  let executionNow: { backgroundWindow?: "hidden" | "visible"; backgroundViewer?: boolean } = { ...config.execution };
+  // A stable profile slot keeps background logins between sessions (background-slots.ts).
+  let profileSlot: number | undefined;
+  const backgroundProfile = (): string => profileSlot !== undefined ? `background-${profileSlot}` : `agent-background-${(backgroundDisplay?.display ?? hiddenDesktop?.name ?? "").replace(/[^A-Za-z0-9-]/g, "")}`;
+  const executionNow: { backgroundWindow?: "hidden" | "visible"; backgroundViewer?: boolean } = { ...config.execution };
   /** Background placement: the agents are watched in the viewer, so the side panel and action cards stay away. */
   const cardsQuiet = (): boolean => backgroundDisplay !== undefined || hiddenDesktop !== undefined;
   // The viewer's tile line, written in call order (a call's start never lands after its end).
@@ -378,18 +381,25 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (display === undefined) return;
     tileWrites = tileWrites.then(() => ((backgroundDisplay?.display ?? hiddenDesktop?.name) === display ? writeBackgroundRecord(config.osseoDir, sessionId, display, activity) : undefined)).catch(() => undefined);
   };
+  const releaseSlot = (): void => {
+    if (profileSlot !== undefined) { try { releaseProfileSlot(config.osseoDir, sessionId, profileSlot); } catch { /* A leftover lock frees itself when this process ends. */ } }
+    profileSlot = undefined;
+  };
   const startBackground = async (): Promise<void> => {
     if (options.linux !== undefined) return;
+    profileSlot = claimProfileSlot(config.osseoDir, sessionId);
     if (process.platform === "win32") {
       try {
         hiddenDesktop = createHiddenDesktop();
       } catch (error) {
+        releaseSlot();
         throw new Error(`background_display_unavailable: ${error instanceof Error ? error.message : String(error)}`);
       }
       await writeBackgroundRecord(config.osseoDir, sessionId, hiddenDesktop.name).catch(() => undefined);
       return;
     }
     const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible" });
+    if (!started.ok) releaseSlot();
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;
     desktopContext.env = started.env;
@@ -429,6 +439,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     }
     await tileWrites;
     await writeBackgroundRecord(config.osseoDir, sessionId, undefined).catch(() => undefined);
+    releaseSlot();
   };
   if (config.execution?.placement === "background") await startBackground();
   const registry = options.registry ?? createBaseCapabilityRegistry();
@@ -671,30 +682,24 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   for (const [key, value] of [["actionOverlay", actionOverlay], ["actionTimeline", actionTimeline]] as const) {
     if (value !== undefined) Object.defineProperty(context, key, { get: () => (cardsQuiet() ? undefined : value), enumerable: true, configurable: true });
   }
-  // config.json is read again at most once a second; a changed execution.placement switches this session's desktop
-  // before the next call runs. One switch at a time; calls that arrive meanwhile wait for it.
-  let placementChecked = 0;
+  // This session's placement. It starts from config.json and changes only through `status { placement }`
+  // (setPlacement); other sessions and later edits of config.json do not move it. One switch at a time.
+  let wantedPlacement: "background" | "foreground" = config.execution?.placement === "background" ? "background" : "foreground";
   let placementSwitch: Promise<string | undefined> | undefined;
+  const currentPlacement = (): "background" | "foreground" => backgroundDisplay !== undefined || hiddenDesktop !== undefined ? "background" : "foreground";
   const syncPlacement = async (): Promise<string | undefined> => {
-    if (options.linux !== undefined || options.config !== undefined) return undefined;
+    if (options.linux !== undefined) return undefined;
     if (placementSwitch !== undefined) { await placementSwitch.catch(() => undefined); return undefined; }
-    if (Date.now() - placementChecked < 1_000) return undefined;
-    placementChecked = Date.now();
+    if (wantedPlacement === currentPlacement()) return undefined;
     placementSwitch = (async () => {
-      let wanted: "background" | "foreground";
-      try {
-        const loaded = await loadOsseoConfig();
-        executionNow = { ...executionNow, ...loaded.execution };
-        wanted = loaded.execution?.placement === "background" ? "background" : "foreground";
-      } catch { return undefined; }
-      const current = backgroundDisplay !== undefined || hiddenDesktop !== undefined ? "background" : "foreground";
-      if (wanted === current) return undefined;
+      const wanted = wantedPlacement;
       await context.linux.browser?.close().catch(() => undefined);
       if (wanted === "background") {
         try {
           await startBackground();
         } catch (error) {
-          return `Placement is set to background in config.json, but the background display could not start (${error instanceof Error ? error.message : String(error)}); this call ran on the person's screen.`;
+          wantedPlacement = "foreground";
+          return `The background display could not start (${error instanceof Error ? error.message : String(error)}); this session stays on the person's screen.`;
         }
       } else {
         await stopBackground();
@@ -704,10 +709,24 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       if (wanted === "background") { await actionOverlay.dismiss().catch(() => undefined); await actionTimeline?.reset().catch(() => undefined); }
       const where = backgroundDisplay?.display ?? hiddenDesktop?.name;
       return wanted === "background"
-        ? `Placement changed to background: work now happens on a separate display (${where ?? "background"}) the person watches in the Osseo agents window. Apps opened before are still on the person's screen.`
-        : "Placement changed to foreground: work now happens on the person's screen. The background display was closed.";
+        ? `This session now works in the background, on its own display (${where ?? "background"}) that the person watches in the Osseo agents window. Windows on the person's screen are out of reach from here: open the app or site again. If a site asks for a login, ask the person to press Take control on this agent's tile and log in; the login is kept for later background sessions.`
+        : "This session now works on the person's screen. Its background display was closed.";
     })();
     try { return await placementSwitch; } finally { placementSwitch = undefined; }
+  };
+  context.setPlacement = async (placement) => {
+    wantedPlacement = placement;
+    return syncPlacement();
+  };
+  context.personScreenWindows = async () => {
+    if (backgroundDisplay === undefined) return [];
+    // No env: the person's own DISPLAY, as the server itself was started with.
+    const listed = await listLinuxWindows({ includeTitles: true, limit: 100 }, { osseoDir: config.osseoDir });
+    return listed.windows.map((window) => ({ windowId: window.windowId, ...(window.title === undefined ? {} : { title: window.title }), ...(window.appName === undefined ? {} : { appName: window.appName }) }));
+  };
+  context.placementInfo = () => {
+    const display = backgroundDisplay?.display ?? hiddenDesktop?.name;
+    return display === undefined ? { placement: currentPlacement() } : { placement: currentPlacement(), display };
   };
   const tools = [
     ...createSystemTools(),

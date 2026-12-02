@@ -1,3 +1,4 @@
+import { personScreenRefusal } from "../person-screen.js";
 import { evaluateSafety, classifyAppSensitivity, toolFailure, toolSuccess, type AccessibilityTreeNode, type ToolResult } from "@osseo/core";
 import type { BrowserElement } from "@osseo/os-linux";
 import { z } from "zod";
@@ -294,6 +295,8 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
       if (!useDom) {
         window = window ?? await resolveWindow(context, input.window);
         if (window === undefined) {
+          const theirs = await personScreenRefusal(context, "see", input.window);
+          if (theirs !== undefined) return theirs;
           if (blocked !== undefined) {
             return toolFailure({ tool: "see", riskLevel: "medium", error: { code: DESKTOP_BLOCKED_CODE, message: blocked }, observations: ["No screen was read."] });
           }
