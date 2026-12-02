@@ -155,7 +155,9 @@ async function launchXephyr(executable: string, number: number, width: number, h
   const display = `:${number}`;
   const holder = options.hidden === true ? await startHolder(width, height, hostWindowTitle(display), base) : undefined;
   const placement = holder === undefined ? ["-title", hostWindowTitle(display)] : ["-parent", holder.id];
-  const child: ChildProcess = spawn(executable, [display, "-screen", `${width}x${height}`, ...placement, "-no-host-grab", "-noreset", "-nolisten", "tcp"], { stdio: "ignore", env: base });
+  // -parent must come before -screen: the other way round Xephyr also makes its own top-level window
+  // ("Xephyr on :N.0"), which the window manager shows on the person's screen next to the holder.
+  const child: ChildProcess = spawn(executable, [display, ...placement, "-screen", `${width}x${height}`, "-no-host-grab", "-noreset", "-nolisten", "tcp"], { stdio: "ignore", env: base });
   let exited = false;
   child.once("exit", () => { exited = true; });
   child.once("error", () => { exited = true; });
