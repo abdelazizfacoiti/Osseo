@@ -136,6 +136,7 @@ try {
     check("a second agent gets its own hidden desktop", records() === 2 && listed.ok === true, `records=${records()} ${why(listed)}`);
     check("the second agent does not see the first one's windows", !(listed.data?.windows ?? []).some((window) => /notepad|Saved Ada/i.test(window.title ?? "")), JSON.stringify(listed.data?.windows?.map((window) => window.title)));
     // Both agents act at the same time: the first types into its Notepad while the second opens its own app.
+    if (pad !== undefined) await call("windows", { focus: pad.windowId });
     const [typedA, openedB] = await Promise.all([
       pad === undefined ? Promise.resolve({ ok: false, error: { code: "no_pad", message: "" } }) : call("desktop.type_text", { text: " and more", activeWindow: { windowId: pad.windowId } }),
       call2("open", { app: "notepad.exe" })
