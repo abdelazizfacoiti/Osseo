@@ -31,6 +31,22 @@ const check = (name, ok, detail = "") => {
 /** Top-level windows on the person's own screen, by title. EnumWindows there never sees the hidden desktop. */
 const realScreenTitles = () => execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.MainWindowTitle }"], { encoding: "utf8" });
 
+/** How many pixels of the person's screen are the guide's orange (245, 158, 11), from a BMP of the screen. */
+const orangePixels = () => {
+  const file = path.join(os.tmpdir(), `osseo-screen-${process.pid}.bmp`);
+  execFileSync("powershell.exe", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p=New-Object System.Drawing.Bitmap($b.Width,$b.Height,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb); $g=[System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $p.Save($env:OSSEO_SHOT,[System.Drawing.Imaging.ImageFormat]::Bmp)"], { env: { ...process.env, OSSEO_SHOT: file } });
+  const bmp = readFileSync(file);
+  rmSync(file, { force: true });
+  const offset = bmp.readUInt32LE(10), width = bmp.readInt32LE(18), height = Math.abs(bmp.readInt32LE(22));
+  const stride = Math.ceil((width * 3) / 4) * 4;
+  let count = 0;
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    const i = offset + y * stride + x * 3;
+    if (Math.abs(bmp[i + 2] - 245) < 12 && Math.abs(bmp[i + 1] - 158) < 14 && bmp[i] < 40) count += 1;
+  }
+  return count;
+};
+
 const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-bg-"));
 const config = path.join(home, "config.json");
 writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, overlay: { mode: "off" }, approvals: { chat: false } }));
@@ -108,7 +124,7 @@ try {
     const pointer = bounds === undefined ? { ok: false, error: { code: "no_bounds", message: "" } } : await call("desktop.pointer", { action: "move_mouse", x: bounds.x + 100, y: bounds.y + 100, activeWindow: { windowId: pad.windowId } });
     check("desktop.pointer works there", pointer.ok === true, why(pointer));
     const guide = await call("guide.show", { steps: [{ label: "File", text: "The File menu" }] });
-    console.log(`NOTE  guide.show: ${guide.ok === true ? "shown" : why(guide)}`);
+    check("guide.show marks a control for the viewer", guide.ok === true && guide.data?.where === "viewer" && existsSync(path.join(home, "run", "viewer", JSON.parse(readFileSync(path.join(home, "run", "background-display.json"), "utf8")).display, "guide.json")), why(guide));
     await call("guide.clear", {});
   }
 
@@ -168,6 +184,19 @@ try {
   let shown = false;
   for (let i = 0; i < 30 && !shown; i += 1) { await sleep(500); shown = /Osseo viewer/.test(realScreenTitles()); }
   check("the viewer window is on the person's screen", shown);
+  // Guide marks drawn by the viewer over its picture: orange boxes appear on the person's screen.
+  if (pad !== undefined) {
+    await call("windows", { focus: pad.windowId });
+    await sleep(1_500);
+    const before = orangePixels();
+    const marked = await call("guide.show", { steps: [{ label: "File", text: "Open the File menu" }] });
+    await sleep(2_500);
+    const during = orangePixels();
+    await call("guide.clear", {});
+    await sleep(1_500);
+    const after = orangePixels();
+    check("the viewer draws the guide marks over the hidden window", marked.ok === true && during > before + 40 && after < during, `${why(marked)} before=${before} during=${during} after=${after}`);
+  }
   if (process.argv.includes("--click-test")) {
     // A person's own click on the viewer's Stop. The script's own click is not tried: this check is for the person.
     console.log("CLICK STOP: click Stop in the 'Osseo viewer' window with your mouse (10 min).");

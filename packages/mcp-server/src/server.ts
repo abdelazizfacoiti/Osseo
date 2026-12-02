@@ -12,6 +12,28 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 /**
+ * Guide marks for the Windows viewer: run/viewer/<desktop>/guide.json, which the viewer reads and draws over its
+ * picture when the picture is of the marked window. Only the server writes it.
+ */
+function viewerGuideFor(osseoDir: string, desktop: string): NonNullable<LinuxAutomation["backgroundGuide"]> {
+  const slot = desktop.replace(/[^A-Za-z0-9-]/g, "") || "display";
+  const folder = path.join(osseoDir, "run", "viewer", slot);
+  const file = path.join(folder, "guide.json");
+  return async (guide) => {
+    if (guide === undefined) {
+      await rm(file, { force: true });
+    } else {
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      const temporary = `${file}.tmp-${process.pid}`;
+      await writeFile(temporary, JSON.stringify({ hwnd: guide.windowId, expiresAt: guide.expiresAt, marks: guide.marks.map((mark) => ({ ...mark.bounds, text: mark.text.slice(0, 200) })) }), { mode: 0o600 });
+      await rename(temporary, file);
+    }
+    const viewerOpen = await readFile(path.join(osseoDir, "run", "viewers", `${slot}.json`), "utf8").then(() => true, () => false);
+    return { viewerOpen };
+  };
+}
+
+/**
  * Background display records. Each session with a background display writes run/background-displays/<session>.json
  * ({"display": ":N", "sessionId"}), so several agents can each work on their own display and the viewer can show
  * them all. run/background-display.json names the newest one, for older viewers; it moves to another session's
@@ -506,7 +528,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (options.linux !== undefined) return options.linux;
     const baseLinux: LinuxAutomation = {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
-      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
+      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true, backgroundGuide: viewerGuideFor(config.osseoDir, hiddenDesktop.name) } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
       getSystemInfo: () => getLinuxSystemInfo(config, registry),
       checkDependency: (input) => checkLinuxDependency(input),
       detectApp: (input) => detectLinuxApp(input, policy, desktopContext),

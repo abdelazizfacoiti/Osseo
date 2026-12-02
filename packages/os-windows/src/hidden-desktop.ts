@@ -104,7 +104,7 @@ export interface HiddenDesktop {
   /** Starts a program on the hidden desktop. `command` is a full command line. */
   launch(command: string): { ok: true; pid: number } | { ok: false; reason: string };
   /** A picture of the active hidden window as PNG bytes, for the viewer. */
-  frame(): { png: Buffer; title: string } | undefined;
+  frame(): { png: Buffer; title: string; hwnd: string; x: number; y: number; width: number; height: number } | undefined;
   close(): void;
 }
 
@@ -417,7 +417,7 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
       const top = activeWindow();
       if (top === 0) return undefined;
       const shot = capture(top);
-      return { png: encodePng(shot.pixels, shot.width, shot.height), title: text(top) };
+      return { png: encodePng(shot.pixels, shot.width, shot.height), title: text(top), hwnd: String(top), x: shot.x, y: shot.y, width: shot.width, height: shot.height };
     },
     close() { api.CloseDesktop(desktop); }
   };

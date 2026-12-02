@@ -104,6 +104,7 @@ export function windowCaptureClean(context: OsseoMcpContext): boolean {
 async function clearGuide(context: OsseoMcpContext, reason: "cleared" | "stopped" = "cleared"): Promise<number> {
   const state = shown.get(context);
   shown.delete(context);
+  await context.linux.backgroundGuide?.(undefined).catch(() => undefined);
   if (state?.stopWatch !== undefined) clearInterval(state.stopWatch);
   const wait = waits.get(context);
   if (wait !== undefined) {
@@ -331,7 +332,7 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
       if (await stopRequested(context)) return fail("emergency_stop_requested", "The person pressed Stop, so no guide is shown.", ["Nothing was shown. Do not act until the person says so."]);
 
       const overlay = context.overlay;
-      if (overlay === undefined) return fail("overlay_unavailable", "The overlay is not running, so a guide cannot be drawn.", ["Tell the person the steps in text instead."]);
+      if (overlay === undefined && context.linux.backgroundGuide === undefined) return fail("overlay_unavailable", "The overlay is not running, so a guide cannot be drawn.", ["Tell the person the steps in text instead."]);
 
       const current = await context.linux.getActiveWindow().catch(() => undefined);
       const active = current?.activeWindow ?? {};
@@ -362,12 +363,33 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
       // their screen. Marks are drawn over that window; presses are watched on the background display itself.
       let shift = { x: 0, y: 0 };
       if (context.linux.backgroundDisplay !== undefined) {
+        const viewerGuide = context.linux.backgroundGuide;
+        if (viewerGuide !== undefined) {
+          // Windows: the hidden desktop is shown only in the viewer, which draws the marks over its picture.
+          const ttl = Math.min(OVERLAY_MAX_TTL_MS, (input.ttlSeconds ?? DEFAULT_TTL_SECONDS) * 1000);
+          const expires = new Date(Date.now() + ttl).toISOString();
+          await clearGuide(context);
+          const { viewerOpen } = await viewerGuide({ windowId, marks: placed.map((item, index) => ({ bounds: item.bounds, text: `${index + 1}. ${input.steps[index]!.text}` })), expiresAt: expires });
+          return toolSuccess({
+            tool: "guide.show",
+            riskLevel: "low",
+            strategy: "gui_control",
+            data: { shown: placed.length, where: "viewer", viewerOpen, steps: placed.map((item, index) => ({ index: index + 1, bounds: item.bounds, source: item.source })), expiresAt: expires },
+            observations: [
+              `Marked ${placed.length} step${placed.length === 1 ? "" : "s"} in the viewer, over its picture of the background desktop.`,
+              ...(viewerOpen ? [] : ["The viewer is not open: ask the person to run osseo viewer start to see the marks."]),
+              ...(input.waitForClick === true ? ["The person cannot click on the background desktop, so this does not wait for a click: do the step, or switch placement to foreground to teach it."] : []),
+              "Call guide.clear when the person is done."
+            ]
+          });
+        }
         const origin = await context.linux.backgroundOrigin?.().catch(() => undefined);
         if (origin === undefined) return fail("background_display_hidden", "The background display's window is not visible on the person's screen (minimized, or a hidden desktop), so the guide has nowhere to draw.", ["Ask the person to bring the Osseo background desktop window up, or tell them the steps in text."]);
         shift = origin;
       }
       const drawn = (bounds: Bounds): Bounds => ({ ...bounds, x: bounds.x + shift.x, y: bounds.y + shift.y });
 
+      if (overlay === undefined) return fail("overlay_unavailable", "The overlay is not running, so a guide cannot be drawn.", ["Tell the person the steps in text instead."]);
       await clearGuide(context);
 
       const ttlMs = Math.min(OVERLAY_MAX_TTL_MS, (input.ttlSeconds ?? DEFAULT_TTL_SECONDS) * 1000);

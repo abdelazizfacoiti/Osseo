@@ -99,6 +99,11 @@ export interface LinuxAutomation {
   backgroundAccessibility?: boolean;
   /** Where the background display's window sits on the person's screen (guide marks are drawn there). */
   backgroundOrigin?: () => Promise<{ x: number; y: number } | undefined>;
+  /**
+   * Windows background placement: the hidden desktop is never on the person's screen, so guide marks are handed
+   * to the viewer, which draws them over its picture of that desktop. undefined removes them.
+   */
+  backgroundGuide?: (guide: { windowId: string; marks: Array<{ bounds: { x: number; y: number; width: number; height: number }; text: string }>; expiresAt: string } | undefined) => Promise<{ viewerOpen: boolean }>;
   /** Set when this OS has no desktop adapter; desktop-touching tools then fail with unsupported_platform. */
   unsupportedPlatform?: string;
   focusWindow(input: { windowId?: string; appName?: string; title?: string; pid?: number }): Promise<WindowFocusResult>;

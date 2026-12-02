@@ -234,7 +234,7 @@ async function startWindowsViewer(agentHome: string, desktop: string, deps: View
   await writeFile(script, WINDOWS_VIEWER_SCRIPT, "utf8");
   const childEnv: NodeJS.ProcessEnv = { ...(deps.env ?? process.env), OSSEO_HOME: agentHome };
   // Paths travel in the environment, so none is ever parsed as PowerShell.
-  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry, OSSEO_VIEWER_FRAME: frame });
+  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry, OSSEO_VIEWER_FRAME: frame, OSSEO_VIEWER_TITLE: `Osseo viewer ${desktop}` });
   if (viewer.pid === undefined) return fail("viewer start", "viewer_spawn_failed");
   viewer.unref();
   const frames = (deps.spawnProcess ?? defaultSpawn)(node, [entry, "viewer", "frames", "--display", desktop, "--viewer-pid", String(viewer.pid)], childEnv);
@@ -253,6 +253,10 @@ async function captureWindowsFrame(desktop: string, directory: string): Promise<
       const temporary = path.join(directory, `frame.png.tmp-${process.pid}`);
       await writeFile(temporary, shot.png);
       await rename(temporary, path.join(directory, "frame.png"));
+      // Which window the picture is and where it sits on the hidden desktop: the viewer places guide marks with it.
+      const meta = path.join(directory, `frame.json.tmp-${process.pid}`);
+      await writeFile(meta, JSON.stringify({ hwnd: shot.hwnd, x: shot.x, y: shot.y, width: shot.width, height: shot.height }));
+      await rename(meta, path.join(directory, "frame.json"));
       return { ok: true };
     } finally { opened.close(); }
   } catch { return { ok: false }; }

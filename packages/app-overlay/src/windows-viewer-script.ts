@@ -26,6 +26,11 @@ $script:Run = Join-Path $script:Home_ 'run'
 $script:PressGuard = @{ DownReal = $false; UpReal = $false }
 $script:ButtonPress = @{ Down = $false; Up = $false }
 $script:FrameTime = [DateTime]::MinValue
+$script:FrameInfo = Join-Path (Split-Path -Parent $script:Frame) 'frame.json'
+$script:GuideFile = Join-Path (Split-Path -Parent $script:Frame) 'guide.json'
+$script:GuideTime = [DateTime]::MinValue
+$script:Guide = $null
+$script:Placed = $null
 $script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; stop = 'agent stop' }
 
 function Invoke-ViewerAction([string]$key) {
@@ -46,8 +51,52 @@ function Get-ViewerStatus {
   return 'Running'
 }
 
+# Guide marks: the server writes guide.json for a window of the hidden desktop; they are drawn when the picture
+# is of that window (frame.json says which and where it is) and until they expire.
+function Update-Guide {
+  $time = [DateTime]::MinValue
+  if (Test-Path -LiteralPath $script:GuideFile) { $time = (Get-Item -LiteralPath $script:GuideFile).LastWriteTimeUtc }
+  if ($time -ne $script:GuideTime) {
+    $script:GuideTime = $time
+    $script:Guide = $null
+    if ($time -ne [DateTime]::MinValue) { try { $script:Guide = [System.IO.File]::ReadAllText($script:GuideFile) | ConvertFrom-Json } catch { } }
+    $script:Picture.Invalidate()
+  }
+  if ($null -ne $script:Guide) {
+    try { if ([DateTime]::Parse([string]$script:Guide.expiresAt).ToUniversalTime() -lt [DateTime]::UtcNow) { $script:Guide = $null; $script:Picture.Invalidate() } } catch { }
+  }
+}
+function Draw-Guide($graphics) {
+  if ($null -eq $script:Guide -or $null -eq $script:Placed -or $null -eq $script:Picture.Image) { return }
+  if ([string]$script:Guide.hwnd -ne [string]$script:Placed.hwnd) { return }
+  $image = $script:Picture.Image
+  $box = $script:Picture.ClientSize
+  $scale = [Math]::Min($box.Width / $image.Width, $box.Height / $image.Height)
+  $left = ($box.Width - $image.Width * $scale) / 2
+  $top = ($box.Height - $image.Height * $scale) / 2
+  $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(245, 158, 11), 3)
+  $font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+  $back = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(230, 24, 24, 27))
+  $ink = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+  try {
+    foreach ($mark in @($script:Guide.marks)) {
+      $x = $left + ([double]$mark.x - [double]$script:Placed.x) * $scale
+      $y = $top + ([double]$mark.y - [double]$script:Placed.y) * $scale
+      $w = [Math]::Max(4, [double]$mark.width * $scale)
+      $h = [Math]::Max(4, [double]$mark.height * $scale)
+      $graphics.DrawRectangle($pen, [single]$x, [single]$y, [single]$w, [single]$h)
+      $text = [string]$mark.text
+      $size = $graphics.MeasureString($text, $font)
+      $ty = $y + $h + 4
+      if ($ty + $size.Height -gt $box.Height) { $ty = $y - $size.Height - 4 }
+      $graphics.FillRectangle($back, [single]$x, [single]$ty, [single]($size.Width + 8), [single]($size.Height + 4))
+      $graphics.DrawString($text, $font, $ink, [single]($x + 4), [single]($ty + 2))
+    }
+  } finally { $pen.Dispose(); $font.Dispose(); $back.Dispose(); $ink.Dispose() }
+}
 function Update-Viewer {
   $script:Status.Text = Get-ViewerStatus
+  Update-Guide
   if (-not (Test-Path -LiteralPath $script:Frame)) { return }
   try {
     $time = (Get-Item -LiteralPath $script:Frame).LastWriteTimeUtc
@@ -59,6 +108,8 @@ function Update-Viewer {
     $old = $script:Picture.Image
     $script:Picture.Image = $image
     if ($null -ne $old) { $old.Dispose() }
+    $script:Placed = $null
+    try { $script:Placed = [System.IO.File]::ReadAllText($script:FrameInfo) | ConvertFrom-Json } catch { }
     $script:FrameTime = $time
   } catch { }
 }
@@ -100,6 +151,7 @@ if ($script:Hook -eq [IntPtr]::Zero) { throw 'The viewer cannot tell real clicks
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Osseo viewer'
+if ($env:OSSEO_VIEWER_TITLE) { $form.Text = [string]$env:OSSEO_VIEWER_TITLE }
 $form.Size = New-Object System.Drawing.Size(720, 520)
 $form.StartPosition = 'Manual'
 $form.Location = New-Object System.Drawing.Point(40, 40)
@@ -107,6 +159,7 @@ $script:Picture = New-Object System.Windows.Forms.PictureBox
 $script:Picture.Dock = 'Fill'
 $script:Picture.SizeMode = 'Zoom'
 $script:Picture.BackColor = [System.Drawing.Color]::FromArgb(24, 24, 27)
+$script:Picture.Add_Paint({ param($sender, $eventArgs) try { Draw-Guide $eventArgs.Graphics } catch { } })
 $bar = New-Object System.Windows.Forms.FlowLayoutPanel
 $bar.Dock = 'Bottom'
 $bar.Height = 40
