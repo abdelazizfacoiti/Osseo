@@ -44,8 +44,8 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
   display.
 - On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
   Apps and the agent's browser open there; `osseo viewer start` shows it with Pause, Resume and Stop. Reading
-  controls (`ui.*`), pictures and OCR work there. Guide marks (`guide.show`) are not: that desktop is never on
-  your screen, so there is nothing to draw them over. Of key combinations only Ctrl+A, C, X, V
+  controls (`ui.*`), pictures and OCR work there. Guide marks (`guide.show`) appear in the viewer, over its
+  picture of that desktop. Of key combinations only Ctrl+A, C, X, V
   and Z reach the app there; others are refused. Opening a URL in your default browser is refused: the agent uses its
   own browser.
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:
