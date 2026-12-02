@@ -86,8 +86,13 @@ try {
       const shot = await call("desktop.screenshot", { outputDir: path.join(home, "screenshots"), filename: "ctrl-a.png", format: "png", includeActiveWindowOnly: true });
       if (typeof shot.data?.path === "string") { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Copy-Item -LiteralPath '${shot.data.path}' -Destination "$env:TEMP\\ctrl-a.png" -Force`]); console.log("NOTE  saved the picture to %TEMP%\\ctrl-a.png"); }
     }
-    const ui = await call("ui.tree", {});
-    check("reading controls is refused on the background desktop, as on Linux", ui.ok !== true, why(ui));
+    // Reading controls: the UI Automation worker joins the hidden desktop for the call.
+    const ui = await call("ui.tree", { maxDepth: 8 });
+    check("ui.tree reads the hidden app's controls", ui.ok === true && (ui.data?.nodeCount ?? 0) > 3, why(ui));
+    const looked = await call("see", {});
+    check("see reads the hidden app by UI Automation, not OCR", looked.ok === true && looked.data?.source === "accessibility", why(looked));
+    const menu = await call("ui.find", { query: "File" });
+    check("ui.find finds a control there", menu.ok === true && (menu.data?.candidates?.length ?? 0) > 0, why(menu));
   }
 
   const web = await call("open", { url: pathToFileURL(page).href });
@@ -128,6 +133,12 @@ try {
   let gone = false;
   for (let i = 0; i < 20 && !gone; i += 1) { await sleep(500); gone = !/Osseo viewer/.test(realScreenTitles()); }
   check("viewer stop closes it", gone);
+
+  // Changing config.json switches the running session back to the person's screen at the next call.
+  writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "foreground" }, overlay: { mode: "off" }, approvals: { chat: false } }));
+  await sleep(1200);
+  const switched = await call("windows");
+  check("changing config.json switches to the person's screen", (switched.observations ?? []).some((line) => /Placement changed to foreground/.test(line)) && !existsSync(path.join(home, "run", "background-display.json")), why(switched));
 } catch (error) {
   check("harness", false, error instanceof Error ? error.message : String(error));
 } finally {

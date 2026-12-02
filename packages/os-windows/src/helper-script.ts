@@ -379,6 +379,14 @@ function Get-UiaRunspace {
 }
 
 function Get-UiaRoots([string]$method, $p) {
+  # On Osseo's hidden desktop the caller names the window; this thread cannot see that desktop's windows by point
+  # or by process, and the worker joins the desktop itself. Osseo started every app there, so none is elevated.
+  if ((Get-StrParam $p 'desktop' '').Length -gt 0) {
+    if ($method -eq 'uia.textAtPoint' -or $null -ne (Get-HelperParam $p 'elementId')) { return @() }
+    [long]$hidden = 0
+    if (-not [long]::TryParse((Get-StrParam $p 'hwnd' ''), [ref]$hidden) -or -not [AhNative.Native]::IsWindow([IntPtr]$hidden)) { Throw-HelperError 'window_gone' 'That window no longer exists.' }
+    return @($hidden)
+  }
   if ($method -eq 'uia.textAtPoint') {
     Test-HelperReachableAt (Get-IntParam $p 'x' 0) (Get-IntParam $p 'y' 0)
     return @()

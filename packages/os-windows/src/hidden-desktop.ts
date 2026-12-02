@@ -376,7 +376,19 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
       case "idle": return { idleMs: 2 ** 31 };
       case "pointer.state": return { x: 0, y: 0, down: false };
       default:
-        if (method.startsWith("uia.")) return fail("background_accessibility_unavailable", "Reading controls is not available on the background desktop; use see, which reads text from the picture.");
+        if (method.startsWith("uia.")) {
+          // The helper reads controls on this desktop by joining it for the call; it is told which window, since
+          // it cannot find the hidden desktop's windows by process or by point from its own desktop.
+          const request: Record<string, unknown> = { ...p, desktop: name };
+          if (request.hwnd === undefined && request.elementId === undefined && method !== "uia.textAtPoint") {
+            const wanted = Number(request.pid ?? 0);
+            const hwnd = wanted > 0 ? windows().find((candidate) => pidOf(candidate) === wanted) : activeWindow();
+            if (hwnd === undefined || hwnd === 0) return fail("window_gone", "No window of that app is open on the background desktop.");
+            request.hwnd = String(hwnd);
+            delete request.pid;
+          }
+          return await helper.request(method, request, timeoutMs);
+        }
         return await helper.request(method, p, timeoutMs);
     }
   }

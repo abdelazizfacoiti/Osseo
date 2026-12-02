@@ -778,7 +778,20 @@ function Get-UiaTimeout($p) {
 
 # Entry point of the worker: one request, the state object is what the main loop reads back.
 function Invoke-UiaWorker([string]$method, $p, $roots, $state) {
+  # Background placement: the app is on Osseo's hidden desktop. This worker thread joins that desktop for the call,
+  # so UI Automation sees its windows, and goes back to its own desktop afterwards (the runspace is reused).
+  $ownDesktop = [IntPtr]::Zero
+  $joined = [IntPtr]::Zero
+  $desktopName = ''
+  if ($null -ne $p -and $null -ne $p.PSObject.Properties['desktop']) { $desktopName = [string]$p.desktop }
   try {
+    if ($desktopName.Length -gt 0) {
+      if ($desktopName -notmatch '^osseo-bg-[0-9]{1,10}$') { Throw-UiaError 'bad_desktop' 'That is not a desktop Osseo made.' }
+      $ownDesktop = [AhNative.Native]::GetThreadDesktop([AhNative.Native]::GetCurrentThreadId())
+      # DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_ENUMERATE | DESKTOP_HOOKCONTROL
+      $joined = [AhNative.Native]::OpenDesktopW($desktopName, [uint32]0, $false, [uint32]0x00CB)
+      if ($joined -eq [IntPtr]::Zero -or -not [AhNative.Native]::SetThreadDesktop($joined)) { Throw-UiaError 'background_accessibility_unavailable' 'The background desktop could not be joined for reading controls.' }
+    }
     switch ($method) {
       'uia.tree' { Invoke-UiaTree $state $p $roots }
       'uia.find' { Invoke-UiaFind $state $p $roots }
@@ -794,6 +807,9 @@ function Invoke-UiaWorker([string]$method, $p, $roots, $state) {
     $code = 'helper_exception'
     if ($_.Exception.Data.Contains('code')) { $code = [string]$_.Exception.Data['code'] }
     $state.failure = @{ code = $code; message = (Get-AhPlain $_.Exception.Message) }
+  } finally {
+    if ($ownDesktop -ne [IntPtr]::Zero) { [void][AhNative.Native]::SetThreadDesktop($ownDesktop) }
+    if ($joined -ne [IntPtr]::Zero) { [void][AhNative.Native]::CloseDesktop($joined) }
   }
   $state.done = $true
 }
