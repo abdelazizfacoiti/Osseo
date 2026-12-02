@@ -66,6 +66,29 @@ function Update-Guide {
     try { if ([DateTime]::Parse([string]$script:Guide.expiresAt).ToUniversalTime() -lt [DateTime]::UtcNow) { $script:Guide = $null; $script:Picture.Invalidate() } } catch { }
   }
 }
+# A real click on the picture while a guide is shown: tell Osseo where on the hidden desktop it landed. The server
+# passes it to the app when it is inside a marked box. Injected clicks are ignored, as on the buttons.
+function Send-GuideClick([int]$mouseX, [int]$mouseY) {
+  if ($null -eq $script:Guide -or $null -eq $script:Placed -or $null -eq $script:Picture.Image) { return }
+  if ([string]$script:Guide.hwnd -ne [string]$script:Placed.hwnd) { return }
+  if (-not ($script:PressGuard.DownReal -and $script:PressGuard.UpReal)) { $script:Status.Text = 'That click came from software, so it was ignored.'; return }
+  $image = $script:Picture.Image
+  $box = $script:Picture.ClientSize
+  $scale = [Math]::Min($box.Width / $image.Width, $box.Height / $image.Height)
+  $left = ($box.Width - $image.Width * $scale) / 2
+  $top = ($box.Height - $image.Height * $scale) / 2
+  $x = [int][Math]::Round([double]$script:Placed.x + ($mouseX - $left) / $scale)
+  $y = [int][Math]::Round([double]$script:Placed.y + ($mouseY - $top) / $scale)
+  $desktop = [string]$env:OSSEO_VIEWER_DESKTOP
+  if ($desktop -notmatch '^osseo-bg-[0-9]{1,10}$') { return }
+  $info = New-Object System.Diagnostics.ProcessStartInfo
+  $info.FileName = $script:Node
+  $info.Arguments = '"' + $script:Entry + '" viewer guide-click --desktop ' + $desktop + ' --x ' + $x + ' --y ' + $y
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $info.EnvironmentVariables['OSSEO_HOME'] = $script:Home_
+  [void][System.Diagnostics.Process]::Start($info)
+}
 function Draw-Guide($graphics) {
   if ($null -eq $script:Guide -or $null -eq $script:Placed -or $null -eq $script:Picture.Image) { return }
   if ([string]$script:Guide.hwnd -ne [string]$script:Placed.hwnd) { return }
@@ -159,6 +182,7 @@ $script:Picture = New-Object System.Windows.Forms.PictureBox
 $script:Picture.Dock = 'Fill'
 $script:Picture.SizeMode = 'Zoom'
 $script:Picture.BackColor = [System.Drawing.Color]::FromArgb(24, 24, 27)
+$script:Picture.Add_MouseUp({ param($sender, $eventArgs) try { if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Send-GuideClick $eventArgs.X $eventArgs.Y } } catch { } })
 $script:Picture.Add_Paint({ param($sender, $eventArgs) try { Draw-Guide $eventArgs.Graphics } catch { } })
 $bar = New-Object System.Windows.Forms.FlowLayoutPanel
 $bar.Dock = 'Bottom'

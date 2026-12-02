@@ -5,6 +5,7 @@ import { readRunState, toolFailure, toolSuccess, type OverlayTargetBinding, type
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
 import { inputGuardPath } from "../input-guard.js";
+import { callGoverned } from "../nested.js";
 import { resolveLabelTarget } from "../label-target.js";
 import { imagePointToScreen, recallScreen } from "../screenshot-registry.js";
 import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner.js";
@@ -369,7 +370,36 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
           const ttl = Math.min(OVERLAY_MAX_TTL_MS, (input.ttlSeconds ?? DEFAULT_TTL_SECONDS) * 1000);
           const expires = new Date(Date.now() + ttl).toISOString();
           await clearGuide(context);
+          const since = Date.now();
           const { viewerOpen } = await viewerGuide({ windowId, marks: placed.map((item, index) => ({ bounds: item.bounds, text: `${index + 1}. ${input.steps[index]!.text}` })), expiresAt: expires });
+          const press = context.linux.backgroundGuidePress;
+          if (input.waitForClick === true && press !== undefined) {
+            // The person clicks a box in the viewer's picture (a real mouse click; the viewer ignores injected ones).
+            // As on their own screen, that click goes to the app: it is passed on through the usual checks.
+            const wait: GuideWait = { controller: new AbortController() };
+            waits.set(context, wait);
+            shown.set(context, { ids: [], until: Date.parse(expires) });
+            const deadline = Date.now() + (input.waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
+            const base = { shown: placed.length, where: "viewer", viewerOpen, expiresAt: expires };
+            const done = (data: Record<string, unknown>, observations: string[]) => toolSuccess({ tool: "guide.show", riskLevel: "low", strategy: "gui_control", data: { ...base, ...data }, observations });
+            for (;;) {
+              if (wait.controller.signal.aborted) return done({ clicked: null, ...(wait.reason === "stopped" ? { stopped: true } : { cleared: true }) }, ["The guide was cleared before the person clicked."]);
+              if (await stopRequested(context)) { await clearGuide(context, "stopped"); return done({ clicked: null, stopped: true }, ["The person pressed Stop and the marks were removed. Do not act until they say so."]); }
+              if (Date.now() >= deadline) return done({ clicked: null, waitTimedOut: true }, ["The person has not clicked yet. The marks stay up in the viewer. Ask them whether to continue."]);
+              const at = await press(since);
+              const index = at === undefined ? -1 : placed.findIndex((item) => at.x >= item.bounds.x && at.y >= item.bounds.y && at.x < item.bounds.x + item.bounds.width && at.y < item.bounds.y + item.bounds.height);
+              if (at !== undefined && index >= 0) {
+                if (waits.get(context) === wait) waits.delete(context);
+                await clearGuide(context);
+                const passed = await callGoverned(context, "desktop.click", { x: at.x, y: at.y, activeWindow: { windowId } });
+                return done({ clicked: { index: index + 1, x: at.x, y: at.y, via: "viewer" }, delivered: passed.ok === true, ...(passed.ok === true ? {} : { deliveryError: passed.error?.code }) }, [
+                  `The person clicked step ${index + 1} in the viewer${passed.ok === true ? ", and the click went to the app" : `; passing the click on failed (${passed.error?.code ?? "unknown"})`}. The marks are cleared.`,
+                  "Wait about a second for the app to react, then call guide.show with waitForClick: true for the next place."
+                ]);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 200));
+            }
+          }
           return toolSuccess({
             tool: "guide.show",
             riskLevel: "low",
@@ -378,7 +408,6 @@ export function createGuideTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
             observations: [
               `Marked ${placed.length} step${placed.length === 1 ? "" : "s"} in the viewer, over its picture of the background desktop.`,
               ...(viewerOpen ? [] : ["The viewer is not open: ask the person to run osseo viewer start to see the marks."]),
-              ...(input.waitForClick === true ? ["The person cannot click on the background desktop, so this does not wait for a click: do the step, or switch placement to foreground to teach it."] : []),
               "Call guide.clear when the person is done."
             ]
           });

@@ -102,6 +102,13 @@ try {
       const shot = await call("desktop.screenshot", { outputDir: path.join(home, "screenshots"), filename: "ctrl-a.png", format: "png", includeActiveWindowOnly: true });
       if (typeof shot.data?.path === "string") { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Copy-Item -LiteralPath '${shot.data.path}' -Destination "$env:TEMP\\ctrl-a.png" -Force`]); console.log("NOTE  saved the picture to %TEMP%\\ctrl-a.png"); }
     }
+    // Any key combination: Ctrl+Backspace deletes the word "77" (a plain Backspace would leave "7").
+    await call("windows", { focus: pad.windowId });
+    const word = await call("desktop.hotkey", { keys: ["ctrl", "backspace"], activeWindow: { windowId: pad.windowId } });
+    await sleep(800);
+    const gone77 = await call("vision.find_text_on_screen", { query: "7" });
+    const kept = await call("vision.find_text_on_screen", { query: "replaced" });
+    check("other key combinations reach the hidden app (Ctrl+Backspace)", word.ok === true && (gone77.data?.matches?.length ?? 1) === 0 && (kept.data?.matches?.length ?? 0) > 0, `${why(word)} sevens=${gone77.data?.matches?.length} replaced=${kept.data?.matches?.length}`);
     // Reading controls: the UI Automation worker joins the hidden desktop for the call.
     const ui = await call("ui.tree", { maxDepth: 8 });
     check("ui.tree reads the hidden app's controls", ui.ok === true && (ui.data?.nodeCount ?? 0) > 3, why(ui));
@@ -196,6 +203,17 @@ try {
     await sleep(1_500);
     const after = orangePixels();
     check("the viewer draws the guide marks over the hidden window", marked.ok === true && during > before + 40 && after < during, `${why(marked)} before=${before} during=${during} after=${after}`);
+    // waitForClick: the person's click on a box in the viewer (stood in for here by the command the viewer runs on
+    // a real click) ends the wait and goes on to the app.
+    const desk2 = JSON.parse(readFileSync(path.join(home, "run", "background-display.json"), "utf8")).display;
+    const waiting = call("guide.show", { steps: [{ label: "File", text: "Open the File menu" }], waitForClick: true, waitSeconds: 30 });
+    let guideFile;
+    for (let i = 0; i < 20 && guideFile === undefined; i += 1) { await sleep(300); try { guideFile = JSON.parse(readFileSync(path.join(home, "run", "viewer", desk2, "guide.json"), "utf8")); } catch { /* not yet */ } }
+    const mark = guideFile?.marks?.[0];
+    if (mark !== undefined) execFileSync(process.execPath, [CLI, "viewer", "guide-click", "--desktop", desk2, "--x", String(mark.x + Math.floor(mark.width / 2)), "--y", String(mark.y + Math.floor(mark.height / 2))], { env });
+    const pressed = await waiting;
+    check("guide.show waitForClick ends on the person's click in the viewer and passes it to the app", pressed.ok === true && pressed.data?.clicked?.index === 1 && pressed.data?.delivered === true, why(pressed));
+    await call("key", { keys: "Escape" });
   }
   if (process.argv.includes("--click-test")) {
     // A person's own click on the viewer's Stop. The script's own click is not tried: this check is for the person.

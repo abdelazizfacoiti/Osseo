@@ -175,6 +175,20 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     return { ok: true, command: "viewer status", data: record === undefined ? { running: false, viewers: [] } : { running: true, pid: record.pid, display: record.display, startedAt: record.startedAt, viewers: records.map((one) => ({ pid: one.pid, display: one.display, startedAt: one.startedAt })) } };
   }
 
+  if (action === "guide-click") {
+    // Internal, run by the viewer on a real click on its picture: where on the hidden desktop the person clicked.
+    const desktop = parsed.values.get("desktop") ?? "";
+    const x = Number(parsed.values.get("x"));
+    const y = Number(parsed.values.get("y"));
+    if (!HIDDEN_DESKTOP_NAME.test(desktop) || !Number.isInteger(x) || !Number.isInteger(y) || Math.abs(x) > 100_000 || Math.abs(y) > 100_000) return fail("viewer guide-click", "bad_click");
+    await ensureRunDir(framesDir(agentHome, desktop));
+    const file = path.join(framesDir(agentHome, desktop), "guide-click.json");
+    const temporary = `${file}.tmp-${process.pid}`;
+    await writeFile(temporary, JSON.stringify({ x, y, at: Date.now() }), { encoding: "utf8", mode: 0o600 });
+    await rename(temporary, file);
+    return { ok: true, command: "viewer guide-click", data: { x, y } };
+  }
+
   if (action === "frames") {
     if (parsed.flags.has("all")) return await allFramesLoop(agentHome, Number(parsed.values.get("viewer-pid")), alive);
     return await frameLoop(agentHome, parsed.values.get("display"), Number(parsed.values.get("viewer-pid")), alive);
@@ -234,7 +248,7 @@ async function startWindowsViewer(agentHome: string, desktop: string, deps: View
   await writeFile(script, WINDOWS_VIEWER_SCRIPT, "utf8");
   const childEnv: NodeJS.ProcessEnv = { ...(deps.env ?? process.env), OSSEO_HOME: agentHome };
   // Paths travel in the environment, so none is ever parsed as PowerShell.
-  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry, OSSEO_VIEWER_FRAME: frame, OSSEO_VIEWER_TITLE: `Osseo viewer ${desktop}` });
+  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry, OSSEO_VIEWER_FRAME: frame, OSSEO_VIEWER_TITLE: `Osseo viewer ${desktop}`, OSSEO_VIEWER_DESKTOP: desktop });
   if (viewer.pid === undefined) return fail("viewer start", "viewer_spawn_failed");
   viewer.unref();
   const frames = (deps.spawnProcess ?? defaultSpawn)(node, [entry, "viewer", "frames", "--display", desktop, "--viewer-pid", String(viewer.pid)], childEnv);

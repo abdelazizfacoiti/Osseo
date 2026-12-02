@@ -15,6 +15,19 @@ import path from "node:path";
  * Guide marks for the Windows viewer: run/viewer/<desktop>/guide.json, which the viewer reads and draws over its
  * picture when the picture is of the marked window. Only the server writes it.
  */
+/** The newest click the person made on the viewer's picture (written by `osseo viewer guide-click`). */
+function viewerPressFor(osseoDir: string, desktop: string): NonNullable<LinuxAutomation["backgroundGuidePress"]> {
+  const slot = desktop.replace(/[^A-Za-z0-9-]/g, "") || "display";
+  const file = path.join(osseoDir, "run", "viewer", slot, "guide-click.json");
+  return async (since) => {
+    try {
+      const value = JSON.parse(await readFile(file, "utf8")) as { x?: unknown; y?: unknown; at?: unknown };
+      if (typeof value.x !== "number" || typeof value.y !== "number" || typeof value.at !== "number" || value.at < since) return undefined;
+      return { x: value.x, y: value.y };
+    } catch { return undefined; }
+  };
+}
+
 function viewerGuideFor(osseoDir: string, desktop: string): NonNullable<LinuxAutomation["backgroundGuide"]> {
   const slot = desktop.replace(/[^A-Za-z0-9-]/g, "") || "display";
   const folder = path.join(osseoDir, "run", "viewer", slot);
@@ -528,7 +541,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (options.linux !== undefined) return options.linux;
     const baseLinux: LinuxAutomation = {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
-      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true, backgroundGuide: viewerGuideFor(config.osseoDir, hiddenDesktop.name) } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
+      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true, backgroundGuide: viewerGuideFor(config.osseoDir, hiddenDesktop.name), backgroundGuidePress: viewerPressFor(config.osseoDir, hiddenDesktop.name) } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
       getSystemInfo: () => getLinuxSystemInfo(config, registry),
       checkDependency: (input) => checkLinuxDependency(input),
       detectApp: (input) => detectLinuxApp(input, policy, desktopContext),

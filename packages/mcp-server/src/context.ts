@@ -103,6 +103,8 @@ export interface LinuxAutomation {
    * Windows background placement: the hidden desktop is never on the person's screen, so guide marks are handed
    * to the viewer, which draws them over its picture of that desktop. undefined removes them.
    */
+  /** A real click the person made on the viewer's picture after `since` (ms), in hidden-desktop pixels, or undefined. */
+  backgroundGuidePress?: (since: number) => Promise<{ x: number; y: number } | undefined>;
   backgroundGuide?: (guide: { windowId: string; marks: Array<{ bounds: { x: number; y: number; width: number; height: number }; text: string }>; expiresAt: string } | undefined) => Promise<{ viewerOpen: boolean }>;
   /** Set when this OS has no desktop adapter; desktop-touching tools then fail with unsupported_platform. */
   unsupportedPlatform?: string;

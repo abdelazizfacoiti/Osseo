@@ -29,7 +29,7 @@ interface Api {
   IsWindowVisible: Fn; IsWindow: Fn; GetWindowRect: Fn; GetWindowTextLengthW: Fn; GetWindowTextW: Fn; GetClassNameW: Fn;
   GetWindowThreadProcessId: Fn; AttachThreadInput: Fn; GetKeyboardState: Fn; SetKeyboardState: Fn; SendMessageTimeoutW: Fn; GetCurrentThreadId: Fn; ChildWindowFromPointEx: Fn; EnumChildWindows: Fn; GetAncestor: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
   GetDC: Fn; ReleaseDC: Fn; PrintWindow: Fn; CreateCompatibleDC: Fn; CreateCompatibleBitmap: Fn; SelectObject: Fn;
-  GetDIBits: Fn; DeleteObject: Fn; DeleteDC: Fn; GetSystemMetrics: Fn;
+  GetDIBits: Fn; DeleteObject: Fn; DeleteDC: Fn; GetSystemMetrics: Fn; SetThreadDesktop: Fn; GetThreadDesktop: Fn;
 }
 
 let loaded: Api | undefined;
@@ -84,7 +84,9 @@ function load(): Api {
     GetDIBits: g.func("int __stdcall GetDIBits(intptr dc, intptr bitmap, uint32 start, uint32 lines, void *bits, void *info, uint32 usage)"),
     DeleteObject: g.func("bool __stdcall DeleteObject(intptr object)"),
     DeleteDC: g.func("bool __stdcall DeleteDC(intptr dc)"),
-    GetSystemMetrics: u.func("int __stdcall GetSystemMetrics(int index)")
+    GetSystemMetrics: u.func("int __stdcall GetSystemMetrics(int index)"),
+    SetThreadDesktop: u.func("bool __stdcall SetThreadDesktop(intptr desktop)"),
+    GetThreadDesktop: u.func("intptr __stdcall GetThreadDesktop(uint32 thread)")
   };
   return loaded;
 }
@@ -155,6 +157,52 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
     const r = rect(hwnd);
     return { hwnd: String(hwnd), title: text(hwnd), pid: pidOf(hwnd), process: "", x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, minimized: false };
   };
+  /**
+   * A key combination on the hidden desktop. A posted key carries no Ctrl, Alt or Shift: the app reads them from
+   * its keyboard state. This thread joins the hidden desktop for the call (AttachThreadInput works only between
+   * threads of one desktop), shares the app's keyboard state, marks the modifiers down, posts the keys, waits for
+   * the app to read them, then puts the state, the attachment and its own desktop back. All of it runs without
+   * yielding, so nothing else in this process runs on the hidden desktop meanwhile. False when Windows refuses.
+   */
+  const pressWithModifiers = (target: number, modifiers: number[], keys: number[], repeat: number): boolean => {
+    const me = Number(api.GetCurrentThreadId());
+    const own = Number(api.GetThreadDesktop(me));
+    if (own === 0 || api.SetThreadDesktop(desktop) !== true) return false;
+    const other = threadOf(target);
+    let attached = false;
+    try {
+      attached = api.AttachThreadInput(me, other, true) === true;
+      if (!attached) return false;
+      const saved = Buffer.alloc(256);
+      api.GetKeyboardState(saved);
+      const state = Buffer.from(saved);
+      const SIDE: Record<number, number> = { 0x10: 0xa0, 0x11: 0xa2, 0x12: 0xa4 };
+      for (const vk of modifiers) { state[vk] = 0x80; state[SIDE[vk]!] = 0x80; }
+      const alt = modifiers.includes(0x12) && !modifiers.includes(0x11);
+      const down = alt ? 0x0104 : 0x0100;
+      const up = alt ? 0x0105 : 0x0101;
+      const context = alt ? 0x20000000 : 0;
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      try {
+        api.SetKeyboardState(state);
+        for (let round = 0; round < repeat; round += 1) {
+          for (const vk of keys) {
+            api.PostMessageW(target, down, vk, (1 | context) | 0);
+            api.PostMessageW(target, up, vk, (0xc0000001 | context) | 0);
+          }
+        }
+        // The app reads posted keys from its queue a moment later, with the shared state still showing the modifiers.
+        Atomics.wait(wait, 0, 0, 150 + 30 * repeat * keys.length);
+      } finally {
+        api.SetKeyboardState(saved);
+      }
+      return true;
+    } finally {
+      if (attached) api.AttachThreadInput(me, other, false);
+      api.SetThreadDesktop(own);
+    }
+  };
+
   const seen = new Set<number>();
   const activeWindow = (): number => {
     const list = windows();
@@ -352,6 +400,7 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
         const modifiers = vks.filter((vk) => vk === 0x10 || vk === 0x11 || vk === 0x12);
         const keys = vks.filter((vk) => vk !== 0x10 && vk !== 0x11 && vk !== 0x12 && vk !== 0x5b);
         if (vks.includes(0x5b)) fail("background_shortcut_unsupported", "Windows-key shortcuts belong to the person's own desktop and are not sent to the background desktop.");
+        if (modifiers.length > 0 && keys.length > 0 && pressWithModifiers(target, modifiers, keys, repeat)) return { sent: repeat };
         if (modifiers.length > 0 && keys.length > 0) {
           // A posted key carries no Ctrl, Alt or Shift, and a thread on the hidden desktop cannot share keyboard state
           // with this one (AttachThreadInput fails across desktops). The common edit shortcuts become the edit
