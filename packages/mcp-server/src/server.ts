@@ -506,7 +506,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (options.linux !== undefined) return options.linux;
     const baseLinux: LinuxAutomation = {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
-      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
+      ...(backgroundDisplay === undefined ? hiddenDesktop === undefined ? {} : { backgroundDisplay: hiddenDesktop.name, backgroundAccessibility: true } : { backgroundDisplay: backgroundDisplay.display, backgroundAccessibility: backgroundDisplay.accessibility, backgroundOrigin: backgroundDisplay.hostOrigin }),
       getSystemInfo: () => getLinuxSystemInfo(config, registry),
       checkDependency: (input) => checkLinuxDependency(input),
       detectApp: (input) => detectLinuxApp(input, policy, desktopContext),
