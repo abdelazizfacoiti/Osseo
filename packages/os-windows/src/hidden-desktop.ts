@@ -111,9 +111,12 @@ export interface HiddenDesktop {
 /** Names this module gives hidden desktops; the viewer accepts only these. */
 export const HIDDEN_DESKTOP_NAME = /^osseo-bg-\d{1,10}$/;
 
+let desktopsMade = 0;
+
 export function createHiddenDesktop(options: { name?: string; open?: boolean } = {}): HiddenDesktop {
   const api = load();
-  const name = options.name ?? `osseo-bg-${process.pid}`;
+  // One desktop per session: a shared host serves several agents from one process, and each gets its own.
+  const name = options.name ?? `osseo-bg-${process.pid * 1000 + (desktopsMade++ % 1000)}`;
   // GENERIC_ALL, so programs started there can use it. `open` attaches to one another process created (the viewer).
   const desktop = Number(options.open === true ? api.OpenDesktopW(name, 0, false, 0x10000000) : api.CreateDesktopW(name, null, null, 0, 0x10000000, null));
   if (desktop === 0) throw new HelperError("background_desktop_unavailable", options.open === true ? "The background desktop is not open." : "Windows did not create the hidden desktop for background placement.");

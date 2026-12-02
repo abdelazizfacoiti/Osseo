@@ -10,7 +10,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -108,6 +108,19 @@ try {
   const titles = (await call("windows")).data?.windows?.map((window) => window.title) ?? [];
   check("the agent's browser is on the hidden desktop and took the form", clicked.ok === true && titles.some((title) => /Saved Ada/.test(title ?? "")), `${why(clicked)} titles=${JSON.stringify(titles)}`);
   check("the browser did not appear on the person's screen", !/Osseo Background Form|Saved Ada/.test(realScreenTitles()));
+
+  // A second agent gets its own hidden desktop and does not see the first one's windows.
+  const second = new Client({ name: "windows-background-check-2", version: "1" }, { capabilities: {} });
+  await second.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env }));
+  try {
+    const call2 = async (name, args = {}) => JSON.parse((await second.callTool({ name, arguments: args }, undefined, { timeout: 120_000 })).content.find((item) => item.type === "text").text);
+    const records = () => { try { return readdirSync(path.join(home, "run", "background-displays")).length; } catch { return 0; } };
+    const listed = await call2("windows");
+    check("a second agent gets its own hidden desktop", records() === 2 && listed.ok === true, `records=${records()} ${why(listed)}`);
+    check("the second agent does not see the first one's windows", !(listed.data?.windows ?? []).some((window) => /notepad|Saved Ada/i.test(window.title ?? "")), JSON.stringify(listed.data?.windows?.map((window) => window.title)));
+  } finally {
+    await second.close().catch(() => undefined);
+  }
 
   // The viewer: a window on the person's screen showing the hidden desktop.
   const CLI = path.join(REPO, "packages", "osseo-cli", "dist", "index.js");
