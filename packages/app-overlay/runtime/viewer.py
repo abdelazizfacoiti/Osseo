@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from overlay_input import device_node_from_props, node_is_physical  # noqa: E402
@@ -25,6 +26,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 REFRESH_MS = 500
+EMPTY_CLOSE_SECONDS = 60
 TITLE = "Osseo background view"
 
 # Same commands as the CLI: agent pause / agent resume --pause / agent stop.
@@ -261,6 +263,16 @@ class ViewerWindow(Gtk.Window):
 
     def load_grid(self):
         agents = recorded_agents(self.agent_home)
+        # An empty master window is clutter: close it a minute after the last agent's desktop is gone. The next
+        # background session opens it again by itself (openAgentsViewer).
+        if agents:
+            self.had_agents = True
+            self.empty_since = None
+        elif getattr(self, "had_agents", False):
+            if getattr(self, "empty_since", None) is None:
+                self.empty_since = time.monotonic()
+            elif time.monotonic() - self.empty_since > EMPTY_CLOSE_SECONDS:
+                Gtk.main_quit()
         if agents != self.activities:
             self.activities = agents
             self.area.queue_draw()

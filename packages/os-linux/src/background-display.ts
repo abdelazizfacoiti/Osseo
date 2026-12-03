@@ -33,7 +33,7 @@ export interface BackgroundDisplayOptions {
 }
 
 export type BackgroundDisplayResult =
-  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined>; showHost: () => Promise<boolean>; hideHost: () => Promise<boolean>; hostWindowPid?: number }
+  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined>; showHost: () => Promise<boolean>; hideHost: () => Promise<boolean>; hostWindowPid?: number; /** False once the display's X server has ended (closed, killed or crashed). */ alive: () => boolean }
   | { ok: false; reason: string };
 
 export function findXephyr(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -103,7 +103,7 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
   const stopAll = async (): Promise<void> => { await a11y?.stop(); await stop(); };
   const holderPid = holder?.pid;
   return {
-    ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined,
+    ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined, alive: () => !exited,
     hostOrigin: () => hostWindowOrigin(display, width, height, base),
     showHost: () => holderPid === undefined ? showHostWindow(display, base) : signalHostWindow(holderPid, display, true, base),
     hideHost: () => holderPid === undefined ? hideHostWindow(display, base) : signalHostWindow(holderPid, display, false, base),

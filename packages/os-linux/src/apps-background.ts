@@ -32,8 +32,18 @@ export function isSnapCommand(command: string): boolean {
   try { return realpathSync(command).endsWith("/usr/bin/snap"); } catch { return false; }
 }
 
-/** The environment for an app started on the background display (see the note above about snap). */
+/**
+ * Chrome on the display's private session bus waits 25 s (the D-Bus call timeout) for a service that bus does not
+ * have, before its first page loads (0.4 s without a session bus, measured). It finds the accessibility bus through
+ * AT_SPI_BUS_ADDRESS, so it needs no session bus; "disabled:" keeps it off the person's bus as well.
+ */
+export function chromeBackgroundEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, DBUS_SESSION_BUS_ADDRESS: "disabled:" };
+}
+
+/** The environment for an app started on the background display (see the notes above about snap and Chrome). */
 export function backgroundAppEnvironment(command: string, env: NodeJS.ProcessEnv, personBus: string | undefined = process.env.DBUS_SESSION_BUS_ADDRESS): NodeJS.ProcessEnv {
+  if (CHROMIUM.test(command)) return chromeBackgroundEnvironment(env);
   if (!isSnapCommand(command) || personBus === undefined || personBus === "") return env;
   return { ...env, DBUS_SESSION_BUS_ADDRESS: personBus };
 }

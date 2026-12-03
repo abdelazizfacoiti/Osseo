@@ -184,6 +184,7 @@ import {
   closeBrowserSession,
   closePythonWorkersFor,
   openLinuxAppInBackground,
+  chromeBackgroundEnvironment,
   startBackgroundDisplay,
   PortalSession,
   createPortalDesktop,
@@ -635,7 +636,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       ...(config.execution?.yieldToUser === false || backgroundDisplay !== undefined || hiddenDesktop !== undefined ? {} : { userIdleMs: () => readUserIdleMs() }),
       browser: backgroundDisplay === undefined && hiddenDesktop === undefined
         ? getBrowserSession(config.osseoDir)
-        : getBrowserSession(config.osseoDir, backgroundDisplay?.env, hiddenDesktop === undefined ? undefined : ((desk) => (executable: string, args: string[]) => desk.launch(launchCommand(executable, args)))(hiddenDesktop), backgroundProfile()),
+        : getBrowserSession(config.osseoDir, backgroundDisplay === undefined ? undefined : chromeBackgroundEnvironment(backgroundDisplay.env), hiddenDesktop === undefined ? undefined : ((desk) => (executable: string, args: string[]) => desk.launch(launchCommand(executable, args)))(hiddenDesktop), backgroundProfile()),
       focusWindow: (input) => focusLinuxWindow(input, desktopContext),
       hotkey: (input) => sendLinuxHotkey(input, desktopContext),
       typeText: (input, options) => typeLinuxText(input, desktopContext, options),
@@ -710,9 +711,24 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   const syncPlacement = async (): Promise<string | undefined> => {
     if (options.linux !== undefined) return undefined;
     if (placementSwitch !== undefined) { await placementSwitch.catch(() => undefined); return undefined; }
-    if (wantedPlacement === currentPlacement()) return undefined;
+    // The display ended under a running session (its window was closed, or Xephyr crashed): every call would fail on a
+    // dead display. Close what is left of it and start a new one; the apps that were open there are gone.
+    const lost = backgroundDisplay !== undefined && !backgroundDisplay.alive();
+    if (!lost && wantedPlacement === currentPlacement()) return undefined;
     placementSwitch = (async () => {
       const wanted = wantedPlacement;
+      if (lost) {
+        const was = backgroundDisplay?.display;
+        await context.linux.browser?.close().catch(() => undefined);
+        await stopBackground().catch(() => undefined);
+        try { await startBackground(); } catch (error) {
+          wantedPlacement = "foreground";
+          context.linux = makeLinux();
+          return `The background display ${was ?? ""} ended and a new one could not start (${error instanceof Error ? error.message : String(error)}); this session is back on the person's screen.`.replace("  ", " ");
+        }
+        context.linux = makeLinux();
+        return `The background display ${was ?? ""} ended (its window was closed or it crashed), so this session moved to a new one (${backgroundDisplay?.display ?? "background"}). Apps and pages that were open there are gone: open them again.`.replace("  ", " ");
+      }
       await context.linux.browser?.close().catch(() => undefined);
       if (wanted === "background") {
         try {

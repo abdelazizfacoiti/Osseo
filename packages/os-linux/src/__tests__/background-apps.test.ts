@@ -32,3 +32,12 @@ describe("background display apps", () => {
     expect(backgroundBrowserArgs("/snap/bin/blender", "background-1", "/tmp/osseo", "/home/x")).toEqual(["--gpu-backend", "opengl"]);
   });
 });
+
+describe("background Chrome", () => {
+  it("runs Chrome without a session bus (the private one made its first page take 25 s)", async () => {
+    const { chromeBackgroundEnvironment } = await import("../apps-background.js");
+    const env = { DISPLAY: ":91", DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/private/bus", AT_SPI_BUS_ADDRESS: "unix:path=/run/user/1/at-spi/bus_91" };
+    expect(chromeBackgroundEnvironment(env)).toEqual({ ...env, DBUS_SESSION_BUS_ADDRESS: "disabled:" });
+    expect(backgroundAppEnvironment("/usr/bin/google-chrome-stable", env, "unix:path=/run/user/1/bus").DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
+  });
+});
