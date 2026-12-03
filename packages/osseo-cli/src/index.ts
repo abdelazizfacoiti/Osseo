@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSha256Sidecar, redactLocalPath, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
+import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSessionRunState, requestSessionFlag, clearSessionFlag, readSha256Sidecar, redactLocalPath, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
 import { probeWindowsDesktop } from "@osseo/os-windows";
 import { renderTaskHtml, renderTaskMarkdown } from "./task-export.js";
 import { COMMAND_USAGE, TOP_USAGE, wantsHelp } from "./help.js";
@@ -519,6 +519,25 @@ async function agentCommand(args: ReturnType<typeof parseFlags>): Promise<Output
     const [runState, approval, handoff] = await Promise.all([readRunState(agentHome), readActiveTaskApproval(agentHome), readHandoff(agentHome)]);
     return { ok: true, command: "agent status", data: { runState, activeTaskApproval: approval ?? null, handoff } };
   }
+  // --session <id>: one agent only (the agents window's per-agent buttons). Its own pause and stop; the shared flags,
+  // takeover and the task approval stay as they are.
+  const session = args.values.get("session");
+  if (session !== undefined) {
+    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(session)) return fail("agent", "bad_session_id");
+    if (action === "stop" || action === "pause") {
+      const reason = args.values.get("reason") ?? (action === "stop" ? "Stopped for this agent from the agents window" : "Paused for this agent from the agents window");
+      await requestSessionFlag(agentHome, session, action, reason);
+      return { ok: true, command: `agent ${action}`, data: { session, own: await readSessionRunState(agentHome, session) } };
+    }
+    if (action === "resume") {
+      const both = !args.flags.has("stop") && !args.flags.has("pause");
+      if (both || args.flags.has("pause")) await clearSessionFlag(agentHome, session, "pause");
+      if (both || args.flags.has("stop")) await clearSessionFlag(agentHome, session, "stop");
+      return { ok: true, command: "agent resume", data: { session, own: await readSessionRunState(agentHome, session), runState: await readRunState(agentHome) } };
+    }
+    if (action === "status") return { ok: true, command: "agent status", data: { session, runState: await readRunState(agentHome, session), own: await readSessionRunState(agentHome, session) } };
+    return fail("agent", "usage: osseo agent pause|stop|resume [--pause|--stop]|status --session <id>");
+  }
   if (action === "stop") {
     const reason = args.values.get("reason") ?? "cli_agent_stop";
     await requestStop(agentHome, reason);
@@ -559,7 +578,7 @@ async function agentCommand(args: ReturnType<typeof parseFlags>): Promise<Output
     if (clearPauseFlag) await clearPause(agentHome);
     return { ok: true, command: "agent resume", data: { runState: await readRunState(agentHome), cleared: { stop: clearStopFlag, takeover: clearTakeoverFlag, pause: clearPauseFlag } } };
   }
-  return fail("agent", "usage: osseo agent status|pause [--reason text]|stop [--reason text]|takeover-begin [--reason text]|resume --stop|--takeover|--pause");
+  return fail("agent", "usage: osseo agent status|pause [--reason text]|stop [--reason text]|takeover-begin [--reason text]|resume --stop|--takeover|--pause, each with --session <id> for one agent (pause, stop, resume, status)");
 }
 
 async function capabilitiesCommand(args?: ReturnType<typeof parseFlags>): Promise<Output> {

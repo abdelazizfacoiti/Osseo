@@ -45,13 +45,63 @@ async function readFlag(osseoDir: string, name: RunFlagName): Promise<RunFlagSta
   }
 }
 
-export async function readRunState(osseoDir: string): Promise<RunStateSnapshot> {
-  const [stop, takeover, pause] = await Promise.all([
+/**
+ * The run state that holds for one session: the shared flags, plus that session's own pause and stop (set from the
+ * agents window for one agent, or `osseo agent pause|stop --session <id>`). A shared flag wins over a session flag.
+ */
+export async function readRunState(osseoDir: string, sessionId?: string): Promise<RunStateSnapshot> {
+  const [stop, takeover, pause, own] = await Promise.all([
     readFlag(osseoDir, "stop"),
     readFlag(osseoDir, "takeover"),
-    readFlag(osseoDir, "pause")
+    readFlag(osseoDir, "pause"),
+    sessionId === undefined ? Promise.resolve(undefined) : readSessionRunState(osseoDir, sessionId)
   ]);
-  return { stop, takeover, pause };
+  if (own === undefined) return { stop, takeover, pause };
+  return { stop: stop.requested ? stop : own.stop, takeover, pause: pause.requested ? pause : own.pause };
+}
+
+export type SessionFlagName = "stop" | "pause";
+
+/** run/sessions/<session>/: the flags that hold for one session only. */
+export function sessionRunDirectory(osseoDir: string, sessionId: string): string {
+  return path.join(osseoDir, "run", "sessions", sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "session");
+}
+
+async function readFlagFile(file: string): Promise<RunFlagState> {
+  try {
+    const value = JSON.parse(await readFile(file, "utf8")) as { reason?: unknown; at?: unknown };
+    return { requested: true, ...(typeof value.reason === "string" ? { reason: value.reason.slice(0, 500) } : {}), ...(typeof value.at === "string" ? { at: value.at } : {}) };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { requested: false };
+    return { requested: true, reason: "run_flag_unreadable" };
+  }
+}
+
+export async function readSessionRunState(osseoDir: string, sessionId: string): Promise<{ stop: RunFlagState; pause: RunFlagState }> {
+  const directory = sessionRunDirectory(osseoDir, sessionId);
+  const [stop, pause] = await Promise.all([readFlagFile(path.join(directory, FLAG_FILES.stop)), readFlagFile(path.join(directory, FLAG_FILES.pause))]);
+  return { stop, pause };
+}
+
+export async function requestSessionFlag(osseoDir: string, sessionId: string, name: SessionFlagName, reason: string): Promise<RunFlagState> {
+  const directory = sessionRunDirectory(osseoDir, sessionId);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(path.dirname(directory), 0o700).catch(() => undefined);
+  const record = { requested: true, reason: reason.slice(0, 500), at: new Date().toISOString() };
+  const target = path.join(directory, FLAG_FILES[name]);
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
+  await rename(temporary, target);
+  return { requested: true, reason: record.reason, at: record.at };
+}
+
+export async function clearSessionFlag(osseoDir: string, sessionId: string, name: SessionFlagName): Promise<void> {
+  await rm(path.join(sessionRunDirectory(osseoDir, sessionId), FLAG_FILES[name]), { force: true });
+}
+
+/** A session that ends takes its own flags with it. */
+export async function removeSessionRunState(osseoDir: string, sessionId: string): Promise<void> {
+  await rm(sessionRunDirectory(osseoDir, sessionId), { recursive: true, force: true });
 }
 
 async function writeFlag(osseoDir: string, name: RunFlagName, reason: string): Promise<RunFlagState> {

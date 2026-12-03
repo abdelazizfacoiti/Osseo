@@ -81,13 +81,13 @@ const INJECTED_PRESS_WINDOW_MS = 1000;
 const DEFAULT_WAIT_SECONDS = 120;
 
 /** Test seam: how the stop flag is read. */
-export const guideHooks: { readRunState: (osseoDir: string) => Promise<RunStateSnapshot> } = { readRunState };
+export const guideHooks: { readRunState: (osseoDir: string, sessionId?: string) => Promise<RunStateSnapshot> } = { readRunState };
 
 async function stopRequested(context: OsseoMcpContext): Promise<boolean> {
   const dir = context.config?.osseoDir;
   if (dir === undefined) return false;
   try {
-    return (await guideHooks.readRunState(dir)).stop.requested;
+    return (await guideHooks.readRunState(dir, context.sessionId)).stop.requested;
   } catch {
     return false;
   }

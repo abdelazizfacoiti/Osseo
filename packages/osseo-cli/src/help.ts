@@ -17,7 +17,7 @@ export const COMMAND_USAGE: Record<string, string> = {
   confirmations: "osseo confirmations [list]",
   confirm: "osseo confirm <tokenId> [--always]\n  --always also writes one rule to policy.toml so this kind of action in this app needs no prompt next time.",
   deny: "osseo deny <tokenId>",
-  agent: "osseo agent status | pause [--reason text] | stop [--reason text] | takeover-begin [--reason text] | resume [--stop] [--takeover] [--pause]\n  resume with no flag clears a pause, and names any stop or takeover still active with its exact command.",
+  agent: "osseo agent status | pause [--reason text] | stop [--reason text] | takeover-begin [--reason text] | resume [--stop] [--takeover] [--pause]\n  resume with no flag clears a pause, and names any stop or takeover still active with its exact command.\n  --session <id> acts on one agent only (pause, stop, resume, status): the agents window's per-agent buttons use it.",
   attention: "osseo attention request --source <client> --reason <permission|confirmation|idle|done> | clear [--restore] | status",
   workflow: "osseo workflow list | show <name> | run <name> [--param k=v] [--unattended] | delete <name>",
   schedule: "osseo schedule list | add <workflow> (--daily HH:MM | --weekdays HH:MM | --every 30m) [--param k=v] [--apply] | remove <workflow> [--apply]",

@@ -468,7 +468,7 @@ async function executeGoverned(
 
   audit.inputSummary = inputSummaryForAudit(tool, parsedInput);
   if (stateChanging) {
-    const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir));
+    const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir, context.sessionId));
     if (!gate.allowed) {
       await traceEvent(context, tool.name, "safety", startedAt, { riskLevel: tool.riskLevel, ok: false, code: gate.code ?? "emergency_stop_requested" });
       return toolFailure({
@@ -697,7 +697,7 @@ async function executeGoverned(
   advancePhase("handler");
   const runHandler = async (): Promise<ToolResult> => {
     if (stateChanging) {
-      const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir));
+      const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir, context.sessionId));
       if (!gate.allowed) {
         return toolFailure({
           tool: tool.name,

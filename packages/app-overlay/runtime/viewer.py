@@ -28,6 +28,8 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 REFRESH_MS = 500
 EMPTY_CLOSE_SECONDS = 60
 TITLE = "Osseo background view"
+ALL_LABELS = {"pause": "Pause all", "resume": "Resume all", "stop": "Stop all"}
+AGENT_LABELS = {"pause": "Pause this agent", "resume": "Resume this agent", "stop": "Stop this agent"}
 WORKING = "Working on the background display"
 
 # Same commands as the CLI: agent pause / agent resume --pause / agent stop.
@@ -54,6 +56,24 @@ def read_status(agent_home, have_frame):
     if not have_frame:
         return "Waiting for the first picture"
     return WORKING
+
+
+def safe_session(session_id):
+    """run/sessions/<name>: the session id as the server writes the folder name."""
+    cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in str(session_id or ""))[:120]
+    return cleaned or "session"
+
+
+def session_state(agent_home, session_id):
+    """'Stopped' or 'Paused' when that one agent was stopped or paused (run/sessions/<id>/), else None. Reading only."""
+    if not session_id:
+        return None
+    folder = os.path.join(run_dir(agent_home), "sessions", safe_session(session_id))
+    if os.path.exists(os.path.join(folder, "stop.requested")):
+        return "Stopped"
+    if os.path.exists(os.path.join(folder, "pause.requested")):
+        return "Paused"
+    return None
 
 
 def current_event_device_name():
@@ -147,6 +167,8 @@ def activity_words(activity):
         return f"Waiting for you: {label}"
     if outcome == "failed":
         return f"{label} (failed)"
+    if outcome == "held":
+        return f"{label} (held: paused or stopped)"
     if outcome == "running":
         return f"{label}..."
     return label
@@ -163,6 +185,7 @@ STATE_COLORS = {
     "done": (0.25, 0.73, 0.31),
     "failed": (0.97, 0.32, 0.29),
     "waiting": (0.96, 0.63, 0.04),
+    "held": (0.80, 0.60, 0.25),
     None: (0.55, 0.58, 0.62),
 }
 HEADER = 28
@@ -359,7 +382,7 @@ class ViewerWindow(Gtk.Window):
         self.take.connect("clicked", self.on_take)
         self.take.set_no_show_all(True)
         row.pack_start(self.take, False, False, 0)
-        for key, label in (("pause", "Pause all"), ("resume", "Resume all"), ("stop", "Stop all")) if frames_root else (("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop")):
+        for key, label in ALL_LABELS.items() if frames_root else (("pause", "Pause"), ("resume", "Resume"), ("stop", "Stop")):
             button = Gtk.Button(label=label)
             # Keyboard activation (focus + space/enter) must not work; only a pointer click does.
             button.set_can_focus(False)
@@ -447,6 +470,10 @@ class ViewerWindow(Gtk.Window):
     def zoom(self, display):
         """Show one display over the whole window (display), or every agent again (None)."""
         self.zoomed = display
+        # Zoomed in, the buttons act on that one agent; on the grid, on every agent.
+        labels = AGENT_LABELS if display is not None else ALL_LABELS
+        for key, button in self.buttons.items():
+            button.set_label(labels[key])
         if display is None:
             self.back.hide()
             self.take.hide()
@@ -515,7 +542,11 @@ class ViewerWindow(Gtk.Window):
         if self.zoomed is not None:
             title = clean_title((self.records.get(self.zoomed) or {}).get("windowTitle"))
             where = f" in {title}" if title else ""
-            self.status.set_text(f"{self.name_of(self.zoomed)}{where} · {activity_words(self.activities.get(self.zoomed))}" + ("" if state == WORKING else f" · {state}"))
+            own = session_state(self.agent_home, (self.records.get(self.zoomed) or {}).get("sessionId"))
+            extra = "" if state == WORKING else f" · {state}"
+            if own is not None and state == WORKING:
+                extra = f" · {own} (this agent only)"
+            self.status.set_text(f"{self.name_of(self.zoomed)}{where} · {activity_words(self.activities.get(self.zoomed))}{extra}")
         else:
             count = len(self.tiles)
             waiting = sum(1 for activity in self.activities.values() if activity and activity.get("outcome") == "waiting")
@@ -574,9 +605,10 @@ class ViewerWindow(Gtk.Window):
             self.tile_rects = []
             return False
         self.tile_rects = card_layout(len(self.tiles), width, height)
-        badge = self.global_badge()
+        shared = self.global_badge()
         for display, (x, y, card_w, card_h) in zip(self.tiles, self.tile_rects):
             record = self.records.get(display) or {}
+            badge = shared or session_state(self.agent_home, record.get("sessionId"))
             activity = self.activities.get(display)
             outcome = activity.get("outcome") if activity else None
             waiting = outcome == "waiting"
@@ -655,6 +687,10 @@ class ViewerWindow(Gtk.Window):
 
     def run_action(self, key):
         arguments = ACTIONS[key]
+        session = (self.records.get(self.zoomed) or {}).get("sessionId") if self.zoomed is not None else None
+        if session:
+            # One agent: its own pause and stop (`osseo agent ... --session <id>`); Resume clears both.
+            arguments = {"pause": ["agent", "pause"], "resume": ["agent", "resume"], "stop": ["agent", "stop"]}[key] + ["--session", str(session)]
         env = dict(os.environ)
         env["OSSEO_HOME"] = self.agent_home
         try:

@@ -76,7 +76,7 @@ async function pruneDeadBackgroundRecords(osseoDir: string, own?: { sessionId: s
 
 /** What the viewer shows on an agent's tile besides its picture. */
 interface TileDetails {
-  activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string };
+  activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting" | "held"; at: string };
   hostWindowPid?: number;
   /** The agent's stable number (its profile slot): "Agent 1". */
   agent?: number;
@@ -153,6 +153,7 @@ import {
   setUserBlockedApps,
   summarizeForLog,
   readRunState,
+  removeSessionRunState,
   readAttention,
   requestPause,
   clearPause,
@@ -464,7 +465,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     ...(lastWindowTitle === undefined ? {} : { windowTitle: lastWindowTitle }),
     ...(backgroundSince === undefined ? {} : { since: backgroundSince })
   });
-  const writeTile = (display: string | undefined, activity: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }, readTitle = false): void => {
+  const writeTile = (display: string | undefined, activity: { label: string; outcome: "running" | "done" | "failed" | "waiting" | "held"; at: string }, readTitle = false): void => {
     if (display === undefined) return;
     tileWrites = tileWrites.then(async () => {
       if ((backgroundDisplay?.display ?? hiddenDesktop?.name) !== display) return;
@@ -1012,7 +1013,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       });
     }
     if (tileLabel !== undefined && tileDisplay() !== undefined) {
-      const outcome = result.error?.code === "confirmation_required" ? "waiting" : result.ok ? "done" : "failed";
+      // Refused by a pause, stop or takeover: held, not failed (the card says so instead of showing an error).
+      const held = ["pause_requested", "emergency_stop_requested", "human_takeover_active"].includes(result.error?.code ?? "");
+      const outcome = result.error?.code === "confirmation_required" ? "waiting" : result.ok ? "done" : held ? "held" : "failed";
       writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() }, true);
     }
     if (!quiet) { try { await taskActivity?.observe(tool.name, result); } catch { /* Task card updates are advisory. */ } }
@@ -1029,6 +1032,8 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await context.linux.browser?.close().catch(() => undefined);
       await waylandPortal?.close().catch(() => undefined);
       await stopBackground().catch(() => undefined);
+      // This agent's own pause or stop ends with it.
+      await removeSessionRunState(config.osseoDir, sessionId).catch(() => undefined);
       await actionOverlay.close();
       await actionTimeline?.close();
       await overlay.close();
