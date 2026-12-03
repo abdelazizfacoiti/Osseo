@@ -145,7 +145,7 @@ type AccessibilityBackendResult =
       supported: true;
       backend: string;
       reason: string;
-      root?: RawAccessibilityNode;
+      root?: RawAccessibilityNode | null;
       nodeCount?: number;
       truncated?: boolean;
       redacted?: boolean;
@@ -1034,8 +1034,8 @@ function normalizeAccessibilityStringOrFallback(value: unknown, fallback: string
   return normalizeAccessibilityString(value, limit) ?? fallback;
 }
 
-function redactNode(node: RawAccessibilityNode | undefined): AccessibilityTreeNode | undefined {
-  if (node === undefined) {
+function redactNode(node: RawAccessibilityNode | null | undefined): AccessibilityTreeNode | undefined {
+  if (node === undefined || node === null) {
     return undefined;
   }
 
@@ -1349,6 +1349,9 @@ export async function getLinuxAccessibilityTree(
 
   if (root !== undefined) {
     tree.root = root;
+  } else if (result.root === null) {
+    // The app is not on the accessibility bus (it has not registered yet, or it runs elsewhere): say so instead of an empty tree.
+    return { ...tree, supported: false, reason: "The app was not found on the accessibility bus. It may still be starting, or it does not expose accessibility." };
   }
 
   return tree;
