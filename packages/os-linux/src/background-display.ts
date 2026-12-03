@@ -103,7 +103,10 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
   const { child, number, holder } = started;
   const display = `:${number}`;
   let exited = false;
-  child.once("exit", () => { exited = true; claimedDisplays.delete(number); holder?.kill("SIGTERM"); });
+  // Set once the private bus runs: a display that dies takes its bus and AT-SPI launcher with it at once, instead of
+  // leaving them until the session's next call (an idle session kept them for hours).
+  let stopBus: (() => Promise<void>) | undefined;
+  child.once("exit", () => { exited = true; claimedDisplays.delete(number); holder?.kill("SIGTERM"); void stopBus?.().catch(() => undefined); });
   const stop = (): Promise<void> => new Promise((resolve) => {
     if (exited) { resolve(); return; }
     const timer = setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3_000);
@@ -117,6 +120,8 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
   if (xsetroot !== undefined) await run(xsetroot, ["-solid", "#3c3f41"], env);
   const a11y = options.accessibility === false ? undefined : await startBackgroundAccessibility(display, env);
   if (a11y !== undefined) {
+    stopBus = a11y.stop;
+    if (exited) void a11y.stop().catch(() => undefined);
     // Apps there also get the private bus as their session bus. Single-instance apps (GNOME apps, Firefox) look for
     // a running copy on the session bus and hand the start to it, which would open the window on the person's
     // screen (or a display that is gone); on their own bus they start fresh on the background display.
