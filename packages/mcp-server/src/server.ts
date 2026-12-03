@@ -622,6 +622,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   const actionTimeline = activityMode !== "off" && dockLayout && config.overlay?.timeline !== false
     ? new ActionTimeline(overlay, {
       sessionId: sessionId.replace(/[^A-Za-z0-9._-]/g, "_"),
+      quiet: () => cardsQuiet(),
       readAlerts: async () => {
         const [state, attention] = await Promise.all([readRunState(config.osseoDir), readAttention(config.osseoDir)]);
         // Only approvals hold the timeline open; "done" and "idle" just raise the terminal.

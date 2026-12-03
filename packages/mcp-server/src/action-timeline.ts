@@ -27,6 +27,8 @@ export interface ActionTimelineOptions {
   /** Clock label for entries; injectable so tests do not depend on the local timezone. */
   clock?: (epochMs: number) => string;
   readAlerts?: () => Promise<TimelineAlertState>;
+  /** True while the session works in the background: the panel shows nothing then. */
+  quiet?: () => boolean;
 }
 
 interface Entry {
@@ -150,6 +152,7 @@ export class ActionTimeline {
   readonly #now: () => number;
   readonly #clock: (epochMs: number) => string;
   readonly #readAlerts: (() => Promise<TimelineAlertState>) | undefined;
+  readonly #quiet: () => boolean;
   readonly #entries: Entry[] = [];
   #sequence = 0;
   #started = false;
@@ -170,6 +173,7 @@ export class ActionTimeline {
     this.#now = options.now ?? Date.now;
     this.#clock = options.clock ?? defaultClock;
     this.#readAlerts = options.readAlerts;
+    this.#quiet = options.quiet ?? (() => false);
     this.#idleHideMs = options.idleHideMs ?? 0;
     this.#reopenAfterMs = options.reopenAfterMs ?? 60_000;
     this.#alertTimer = setInterval(() => { void this.#tick(); }, options.alertPollMs ?? 1_000);
@@ -278,6 +282,8 @@ export class ActionTimeline {
     if (this.#disposed) return;
     await this.#pollClose();
     await this.#refreshAlerts();
+    // The session moved to the background with the panel up: take it down (and give the dock space back).
+    if (this.#started && this.#quiet()) await this.#render();
     await this.#hideWhenIdle();
   }
 
@@ -330,9 +336,18 @@ export class ActionTimeline {
   async #render(): Promise<void> {
     this.#renderQueue = this.#renderQueue.catch(() => undefined).then(async () => {
       if (this.#disposed || this.#dismissedByUser) return;
-      // Nothing to show yet and nobody waiting: do not claim dock space for an empty card.
+      // Nothing to show and nobody waiting, or the session works in the background (its work is not on this screen):
+      // no card, and a card already up goes away, so the reserved dock space is given back. A stale "Waiting for
+      // you" stayed up after the wait ended and kept 18% of the screen.
       const alerts = this.#alerts;
-      if (this.#entries.length === 0 && alerts.attention === undefined && !alerts.stopped && !alerts.paused) return;
+      const empty = this.#entries.length === 0 && alerts.attention === undefined && !alerts.stopped && !alerts.paused;
+      if (empty || this.#quiet()) {
+        if (this.#started) {
+          this.#started = false;
+          await this.#manager.dismiss(this.#widgetId).catch(() => undefined);
+        }
+        return;
+      }
       const widget = this.widget();
       const result = this.#started ? await this.#manager.updateWidget(widget) : await this.#manager.showWidget(widget);
       if (result.ok) {
