@@ -83,6 +83,8 @@ try {
   for (const id of theirs) { refusal = await a("see", { window: id }); if (refusal.error?.code === "window_on_person_screen") break; }
   check("see on a window from the person's screen says it is out of reach", refusal.error?.code === "window_on_person_screen", why(refusal));
   // Hidden: the display draws into an unmapped holder window the window manager never manages.
+  // The display is sized to fit the person's work area (at most 1280 wide), so read its real width.
+  const displayWidth = (display) => { try { return Number(/dimensions:\s+(\d+)x/.exec(execFileSync("xdpyinfo", ["-display", display], { encoding: "utf8" }))?.[1]); } catch { return -1; } };
   const hostState = (display) => { try { const id = execFileSync("xdotool", ["search", "--name", `^Osseo background desktop ${display}$`], { encoding: "utf8" }).trim().split("\n")[0]; return /IsViewable/.test(execFileSync("xwininfo", ["-id", id], { encoding: "utf8" })) ? "shown" : "_NET_WM_STATE_HIDDEN"; } catch { return "missing"; } };
   // Any managed window naming this display: the holder's title, or Xephyr's own "Xephyr on :N.0" top-level.
   const managed = () => { try { return execFileSync("wmctrl", ["-l"], { encoding: "utf8" }).split("\n").filter((line) => line.includes(`Osseo background desktop ${displayA}`) || line.includes(`Xephyr on ${displayA}.`)).length; } catch { return -1; } };
@@ -120,7 +122,7 @@ try {
   const activated = target === undefined ? { ok: false, error: { code: "no_target", message: "" } } : await a("ui.activate", { elementId: target });
   check("ui.activate presses it", activated.ok === true, why(activated));
   const shot = await a("desktop.screenshot", { outputDir: path.join(home, "shots"), filename: "bg.png", format: "png" });
-  check("desktop.screenshot pictures the background display", shot.ok === true && existsSync(String(shot.data?.path ?? "")) && shot.data?.screenshotMetadata?.imageWidth === 1280, why(shot));
+  check("desktop.screenshot pictures the background display", shot.ok === true && existsSync(String(shot.data?.path ?? "")) && shot.data?.screenshotMetadata?.imageWidth === displayWidth(displayA), why(shot));
   const ocr = await a("vision.find_text_on_screen", { query: "mod" });
   try { execFileSync("cp", [String(shot.data?.path), "/tmp/claude-1000/-home-zfc-Desktop-New-Folder/22bfd693-d1d4-4110-9240-703aca6b07b7/scratchpad/bgshot.png"]); } catch {}
   check("vision.find_text_on_screen reads it", ocr.ok === true && (ocr.data?.matches?.length ?? 0) > 0, why(ocr));
@@ -152,7 +154,8 @@ try {
   check("desktop.pointer works there", pointer.ok === true, why(pointer));
   const focused = await a("windows", { focus: calc?.windowId });
   check("windows focus switches between the background apps", focused.ok === true, why(focused));
-  const guide = await a("guide.show", { steps: [{ label: "7", role: "push button", text: "Press seven" }] });
+  // A word, not "7": GTK 4 gives no control positions, so the guide finds the label by OCR, which reads words reliably.
+  const guide = await a("guide.show", { steps: [{ label: "mod", text: "Press mod" }] });
   const guideState = hostState(displayA);
   check("guide.show brings the agent's desktop forward and marks the control on it", guide.ok === true && !/_NET_WM_STATE_HIDDEN/.test(guideState), `${guideState} ${why(guide)}`);
   await a("guide.clear", {});

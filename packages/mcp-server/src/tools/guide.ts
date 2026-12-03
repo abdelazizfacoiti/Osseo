@@ -161,8 +161,7 @@ async function placeStep(context: OsseoMcpContext, step: Step, windowId: string,
   const resolved = await resolveLabelTarget(
     context,
     { ...activeWindow, windowId },
-    { label: step.label!, ...(step.role === undefined ? {} : { role: step.role }) },
-    { ocr: false }
+    { label: step.label!, ...(step.role === undefined ? {} : { role: step.role }) }
   );
   if (!resolved.ok) {
     const code = resolved.code === "label_ambiguous" ? "label_ambiguous" : "label_not_found";

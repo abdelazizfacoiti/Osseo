@@ -498,7 +498,11 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await writeBackgroundRecord(config.osseoDir, sessionId, hiddenDesktop.name, tileDetails()).catch(() => undefined);
       return;
     }
-    const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible" });
+    // Leave room for the side dock (another session's, or the renderer a guide starts, which reserves it even with
+    // cards off), so the desktop still fits when the person brings it up.
+    const dockShare = (config.overlay?.layout ?? "dock") === "dock" && (config.overlay?.dockReserveSpace ?? true)
+      ? (config.overlay?.dockWidthPercent ?? 18) / 100 : 0;
+    const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible", reserveWidthFraction: dockShare });
     if (!started.ok) releaseSlot();
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;

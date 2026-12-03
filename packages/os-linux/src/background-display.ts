@@ -20,6 +20,8 @@ export interface BackgroundDisplayOptions {
   height?: number;
   /** First display number to try. */
   firstDisplay?: number;
+  /** Part of the work area's width that Osseo's own side dock may take later (0.18 for the default dock). */
+  reserveWidthFraction?: number;
   env?: NodeJS.ProcessEnv;
   executable?: string;
   startupTimeoutMs?: number;
@@ -58,13 +60,33 @@ export function backgroundEnvironment(base: NodeJS.ProcessEnv, display: string):
   return env;
 }
 
+/**
+ * The background display's size: 1280x800, or smaller so that its window, title bar included, fits the person's work
+ * area. A display larger than the work area was shrunk by the window manager when shown (Take control, a guide):
+ * the guide refused to draw and the person saw a cut-off desktop. Exported for tests.
+ */
+export function fitBackgroundSize(workArea: { width: number; height: number } | undefined, reserveWidthFraction = 0): { width: number; height: number } {
+  if (workArea === undefined) return { width: 1280, height: 800 };
+  workArea = { width: workArea.width * (1 - Math.max(0, Math.min(0.5, reserveWidthFraction))), height: workArea.height };
+  const fit = (value: number, limit: number, floor: number): number => Math.max(floor, Math.min(limit, Math.floor(value / 8) * 8));
+  return { width: fit(workArea.width - 32, 1280, 800), height: fit(workArea.height - 72, 800, 600) };
+}
+
+/** The person's work area (_NET_WORKAREA of the first desktop), or undefined without a window manager or xprop. */
+async function personWorkArea(env: NodeJS.ProcessEnv): Promise<{ width: number; height: number } | undefined> {
+  const out = await run("xprop", ["-root", "_NET_WORKAREA"], env);
+  const hit = out === undefined ? null : /=\s*-?\d+,\s*-?\d+,\s*(\d+),\s*(\d+)/.exec(out);
+  return hit === null ? undefined : { width: Number(hit[1]), height: Number(hit[2]) };
+}
+
 export async function startBackgroundDisplay(options: BackgroundDisplayOptions = {}): Promise<BackgroundDisplayResult> {
   const base = options.env ?? process.env;
   const executable = options.executable ?? findXephyr(base);
   if (executable === undefined) return { ok: false, reason: "Xephyr is not installed (apt package xserver-xephyr)." };
   if (base.DISPLAY === undefined || base.DISPLAY === "") return { ok: false, reason: "A nested display needs a running X session to appear in." };
-  const width = options.width ?? 1280;
-  const height = options.height ?? 800;
+  const fitted = options.width === undefined || options.height === undefined ? fitBackgroundSize(await personWorkArea(base), options.reserveWidthFraction ?? 0) : undefined;
+  const width = options.width ?? fitted!.width;
+  const height = options.height ?? fitted!.height;
   let started: { child: ChildProcess; number: number; holder?: ChildProcess } | undefined;
   let lastReason = "No free display number between :90 and :119.";
   for (let number = options.firstDisplay ?? 90; number < 120 && started === undefined; number += 1) {
@@ -330,6 +352,12 @@ function writePrivateBusConfig(directory: string, env: NodeJS.ProcessEnv): strin
   return file;
 }
 
+/** The environment without an AT-SPI bus address; exported for tests. */
+export function withoutAccessibilityBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { AT_SPI_BUS_ADDRESS: _ignored, ...rest } = env;
+  return rest;
+}
+
 export async function startBackgroundAccessibility(display: string, env: NodeJS.ProcessEnv): Promise<{ address: string; busAddress: string; stop: () => Promise<void> } | undefined> {
   const launcher = LAUNCHERS.find((candidate) => { try { accessSync(candidate, constants.X_OK); return true; } catch { return false; } });
   const daemon = findOnPath("dbus-daemon", env);
@@ -339,6 +367,10 @@ export async function startBackgroundAccessibility(display: string, env: NodeJS.
   try { directory = mkdtempSync(path.join(os.tmpdir(), "osseo-a11y-")); } catch { return undefined; }
   const busAddress = `unix:path=${path.join(directory, "bus")}`;
   const configFile = writePrivateBusConfig(directory, env);
+  // An AT_SPI_BUS_ADDRESS inherited from the person's session (or an outer display) is passed by the launcher's bus
+  // to the registry it starts, which then joined that other bus: this display had no registry and every
+  // accessibility query timed out. The launcher must start from a clean slate.
+  env = withoutAccessibilityBus(env);
   const children: ChildProcess[] = [];
   const stop = async (): Promise<void> => {
     for (const child of children.reverse()) {
