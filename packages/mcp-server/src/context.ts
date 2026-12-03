@@ -127,6 +127,8 @@ export interface LinuxAutomation {
   /** Resolves on the person's next left-button press inside one of the regions. Read-only; absent on Windows. */
   waitForPointerPress?(input: { regions: Array<{ x: number; y: number; width: number; height: number }>; timeoutMs: number; signal?: AbortSignal }): Promise<{ pressed: true; index: number; x: number; y: number } | { pressed: false; reason: "timeout" | "aborted" | "unavailable"; detail?: string }>;
   getActiveWindowBounds?(): Promise<{ supported: boolean; bounds?: { x: number; y: number; width: number; height: number }; reason: string }>;
+  /** Shadow margins of a client-side decorated window (_GTK_FRAME_EXTENTS); undefined when unknown. */
+  getWindowFrameExtents?(windowId: string): Promise<{ left: number; right: number; top: number; bottom: number } | undefined>;
   getAccessibilityTree(input: {
     appName?: string;
     windowId?: string;

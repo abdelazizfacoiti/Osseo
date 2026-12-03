@@ -103,6 +103,18 @@ describe("click", () => {
     expect(result.observations).toContain("Call see again before using numbers: the screen may have changed.");
   });
 
+  it("presses and fills controls of an app without positions (GTK 4) through accessibility", async () => {
+    const view = seen([[1, screen({ elementId: "0/1/4", pid: 42, positionUnknown: true })], [2, screen({ role: "text", name: "Display", elementId: "0/1/2", pid: 42, positionUnknown: true })]]);
+    await call("click", { n: 1, view: view.id });
+    await call("type", { n: 2, view: view.id, text: "12" });
+    expect(calls).toEqual([
+      { name: "ui.activate", input: { elementId: "0/1/4", pid: 42 } },
+      { name: "ui.set_text", input: { elementId: "0/1/2", pid: 42, value: "12" } }
+    ]);
+    const right = await call("click", { n: 1, view: view.id, button: "right" });
+    expect(right.error?.code).toBe("position_unknown");
+  });
+
   it("defaults to the newest view", async () => {
     seen([[1, screen()]], "w9");
     const view = seen([[1, screen({ windowId: "w2" })]], "w2");

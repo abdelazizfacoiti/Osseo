@@ -11,7 +11,14 @@ export type Box = { x: number; y: number; width: number; height: number };
 
 export type ViewTarget =
   | { kind: "dom"; ref: string; role: string; name: string; enabled: boolean; blocked: boolean }
-  | { kind: "screen"; bounds: Box; enabled: boolean; blocked: boolean; role: string; name: string; windowId: string };
+  | {
+    kind: "screen"; bounds: Box; enabled: boolean; blocked: boolean; role: string; name: string; windowId: string;
+    /**
+     * The app reports no usable position for its controls (GTK 4.14 gives every control 0,0): `bounds` holds only the
+     * size, and click and type go through accessibility (ui.activate, ui.set_text) with this element id and pid.
+     */
+    elementId?: string; pid?: number; positionUnknown?: boolean;
+  };
 
 export interface SeenView {
   id: string;

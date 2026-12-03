@@ -565,6 +565,25 @@ export async function getLinuxActiveWindowBounds(context: LinuxDesktopContext = 
   return [x, y, width, height].every(Number.isInteger) && width > 0 && height > 0 ? { supported: true, bounds: { x, y, width, height }, reason: "Read active X11 window geometry." } : { supported: false, reason: "Unable to read active window geometry." };
 }
 
+/** Parses `xprop -id <w> _GTK_FRAME_EXTENTS` ("... = 61, 61, 61, 61": left, right, top, bottom); exported for tests. */
+export function parseGtkFrameExtents(stdout: string): { left: number; right: number; top: number; bottom: number } | undefined {
+  const hit = /_GTK_FRAME_EXTENTS\(CARDINAL\)\s*=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)/.exec(stdout);
+  return hit === null ? undefined : { left: Number(hit[1]), right: Number(hit[2]), top: Number(hit[3]), bottom: Number(hit[4]) };
+}
+
+/**
+ * The invisible margin a client-side decorated window (GTK) keeps around its frame for shadows: the X window is that
+ * much larger than what the app draws as its window. Zero margins when the property is missing (server decorations).
+ */
+export async function getLinuxWindowFrameExtents(windowId: string, context: LinuxDesktopContext = {}): Promise<{ left: number; right: number; top: number; bottom: number } | undefined> {
+  if (!/^(0x[0-9a-f]+|\d+)$/i.test(windowId)) return undefined;
+  const xprop = await findCommandPath("xprop", context);
+  if (xprop === undefined) return undefined;
+  const result = await runDesktopCommand(xprop, ["-id", windowId, "_GTK_FRAME_EXTENTS"], context).catch(() => undefined);
+  if (result === undefined) return undefined;
+  return parseGtkFrameExtents(result.stdout) ?? { left: 0, right: 0, top: 0, bottom: 0 };
+}
+
 /** Parses `xwininfo -id` output into the window's absolute client rectangle; exported for tests. */
 export function parseXwininfoRect(stdout: string): DesktopWindowBounds | undefined {
   const num = (label: string): number | undefined => { const hit = new RegExp(`^\\s*${label}:\\s*(-?\\d+)`, "m").exec(stdout); return hit === null ? undefined : Number(hit[1]); };

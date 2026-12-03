@@ -1009,6 +1009,10 @@ export interface AccessibilityTreeNode {
   children?: AccessibilityTreeNode[];
   /** AT-SPI ENABLED/SENSITIVE state; undefined when unknown. */
   enabled?: boolean;
+  /** Windows only: the focused one (AT-SPI ACTIVE). */
+  active?: boolean;
+  /** The application node only: toolkit name and version ("GTK 4.14.5"). */
+  toolkit?: string;
 }
 
 export interface AccessibilityElementCandidate {

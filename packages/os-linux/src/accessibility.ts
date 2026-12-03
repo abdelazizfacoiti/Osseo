@@ -80,6 +80,8 @@ interface RawAccessibilityNode {
   sensitive?: boolean;
   hidden?: boolean;
   enabled?: boolean | null;
+  active?: boolean;
+  toolkit?: string;
   children?: RawAccessibilityNode[];
 }
 
@@ -750,6 +752,18 @@ def visit(node, depth, root_index, path_parts, app_name_ctx, window_title_ctx):
         "sensitive": sensitive,
         "hidden": hidden
     }
+    # A window says whether it is the focused one, and the app names its toolkit: GTK 4 reports positions relative
+    # to its window even when asked for screen positions, and the caller corrects them with the window's origin.
+    if role in ("frame", "window", "dialog", "alert", "file chooser"):
+        try:
+            result["active"] = bool(node.getState().contains(pyatspi.STATE_ACTIVE))
+        except Exception:
+            pass
+    if role == "application":
+        try:
+            result["toolkit"] = f"{node.toolkitName or ''} {node.toolkitVersion or ''}".strip()[:40]
+        except Exception:
+            pass
 
     if children:
         result["children"] = children
@@ -1060,6 +1074,14 @@ function redactNode(node: RawAccessibilityNode | undefined): AccessibilityTreeNo
 
   if (node.hidden === true) {
     result.hidden = true;
+  }
+
+  if (typeof node.active === "boolean") {
+    result.active = node.active;
+  }
+
+  if (typeof node.toolkit === "string" && node.toolkit !== "") {
+    result.toolkit = node.toolkit;
   }
 
   if (node.children !== undefined && node.children.length > 0) {

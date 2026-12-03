@@ -318,6 +318,11 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
         if (input.double === true || input.button === "right" || input.button === "middle") return fail("click", "unsupported_for_browser", "Browser elements take a plain click only.");
         return settle("click", await callGoverned(context, "browser.click", { ref: target.ref, ...named, ...pass }), context, { view: found.view });
       }
+      if (target.positionUnknown === true && target.elementId !== undefined) {
+        // The app gives no position for its controls (GTK 4.14): press the control through accessibility instead.
+        if (input.double === true || wantsRight) return fail("click", "position_unknown", "This app does not say where its controls are, so only a plain click works by number. Use x,y on the see picture for a double or right click.");
+        return settle("click", await callGoverned(context, "ui.activate", { elementId: target.elementId, ...(target.pid === undefined ? {} : { pid: target.pid }), ...pass }), context, { view: found.view });
+      }
       const point = center(target);
       const window = { windowId: target.windowId };
       if (input.double === true || wantsRight) {
@@ -365,6 +370,12 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
           return settle("type", await callGoverned(context, "browser.type", { ref: target.ref, text: input.text, clear: input.clear !== false, ...(input.submit === true ? { submit: true } : {}), ...pass }), context, { view: found.view });
         }
         return settle("type", await callGoverned(context, "browser.fill", { fields: [{ ref: target.ref, text: input.text }], ...pass }), context, { view: found.view });
+      }
+      if (target.positionUnknown === true && target.elementId !== undefined) {
+        // No position from the app (GTK 4.14): set the text through accessibility; Return goes to the window.
+        if (input.clear === false) return fail("type", "position_unknown", "This app does not say where its controls are: typing by number replaces the text. Click the field by number, then type without n to append.");
+        const set = await callGoverned(context, "ui.set_text", { elementId: target.elementId, ...(target.pid === undefined ? {} : { pid: target.pid }), value: input.text, ...pass });
+        return pressReturn(set, { target: { windowId: target.windowId } }, { view: found.view });
       }
       const point = center(target);
       const window = { target: { windowId: target.windowId } };

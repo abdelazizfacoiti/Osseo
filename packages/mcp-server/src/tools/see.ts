@@ -38,6 +38,8 @@ export interface Element {
   /** Present for screen elements. */
   bounds?: Box;
   ref?: string;
+  /** Accessibility element id (accessibility source). */
+  id?: string;
 }
 
 export interface SeenWindow {
@@ -112,6 +114,51 @@ function within(bounds: Box, outer: Box | undefined): boolean {
   return cx >= outer.x && cx < outer.x + outer.width && cy >= outer.y && cy < outer.y + outer.height;
 }
 
+const WINDOW_ROLES = new Set(["frame", "window", "dialog", "alert", "file chooser"]);
+
+function shiftTree(node: AccessibilityTreeNode, dx: number, dy: number): AccessibilityTreeNode {
+  return {
+    ...node,
+    ...(node.bounds === undefined ? {} : { bounds: { ...node.bounds, x: node.bounds.x + dx, y: node.bounds.y + dy } }),
+    ...(node.children === undefined ? {} : { children: node.children.map((child) => shiftTree(child, dx, dy)) })
+  };
+}
+
+/**
+ * GTK 4 answers "where on the screen" relative to its own window (gnome-calculator's frame says 0,0 wherever the
+ * window is). For such an app the window's frame is picked (the focused one, else the one with the window's title)
+ * and its controls are moved by the X window's origin plus the client-side shadow margin (_GTK_FRAME_EXTENTS); the
+ * other windows of the app are left out. Other toolkits pass unchanged.
+ */
+export function toScreenTree(
+  root: AccessibilityTreeNode,
+  window: { title: string; bounds?: Box; active: boolean },
+  extents: { left: number; top: number } | undefined
+): AccessibilityTreeNode {
+  if (window.bounds === undefined || !/^GTK\s+([4-9]|\d\d)/i.test(root.toolkit ?? "")) return root;
+  const frames = (root.children ?? []).filter((child) => WINDOW_ROLES.has(child.role));
+  if (frames.length === 0) return root;
+  const titled = frames.filter((frame) => frame.name === window.title);
+  const frame = (window.active ? frames.find((candidate) => candidate.active === true) : undefined)
+    ?? (titled.length === 1 ? titled[0] : undefined)
+    ?? titled.find((candidate) => candidate.active === true)
+    ?? titled[0]
+    ?? (frames.length === 1 ? frames[0] : undefined);
+  if (frame === undefined) return root;
+  return { ...root, children: [shiftTree(frame, window.bounds.x + (extents?.left ?? 0), window.bounds.y + (extents?.top ?? 0))] };
+}
+
+/**
+ * Whether the listed controls' positions are usable: GTK 4.14 reports 0,0 for every control (only the sizes are real),
+ * so many different controls end up on the same spot. Then clicks and typing by number go through accessibility.
+ */
+export function positionsCollapsed(elements: Element[]): boolean {
+  const placed = elements.filter((element) => element.bounds !== undefined);
+  if (placed.length < 4) return false;
+  const spots = new Set(placed.map((element) => `${element.bounds!.x},${element.bounds!.y}`));
+  return spots.size <= Math.max(1, Math.floor(placed.length / 3));
+}
+
 export function flattenTree(root: AccessibilityTreeNode | undefined, outer: Box | undefined): Element[] {
   const found: Element[] = [];
   const visit = (node: AccessibilityTreeNode): void => {
@@ -129,7 +176,8 @@ export function flattenTree(root: AccessibilityTreeNode | undefined, outer: Box 
         ...(!blocked && VALUE_ROLES.has(role) && text !== undefined && text.length > 0 ? { value: text } : {}),
         enabled: node.enabled !== false,
         blocked,
-        bounds
+        bounds,
+        id: node.id
       });
     }
     for (const child of node.children ?? []) visit(child);
@@ -329,6 +377,8 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
       if (blocked !== undefined) observations.push("This is the agent's own browser page, NOT the screen: desktop control is blocked, so no other window can be seen.", blocked);
 
       let source: Source = "none";
+      // The app gave no usable positions (GTK 4.14): numbers act through accessibility instead of the pointer.
+      let collapsed = false;
       let elements: Element[] = [];
       let total = 0;
       let domList: Array<Element & { ref: string }> = [];
@@ -349,9 +399,11 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
         if (scope !== undefined) {
           const tree = await context.linux.getAccessibilityTree({ ...scope, maxDepth: 14, maxNodes: 600, includeText: true }).catch(() => undefined);
           if (tree?.supported === true && tree.root !== undefined) {
-            const all = flattenTree(tree.root, window!.bounds);
+            const extents = /^GTK/i.test(tree.root.toolkit ?? "") ? await context.linux.getWindowFrameExtents?.(window!.id).catch(() => undefined) : undefined;
+            const all = flattenTree(toScreenTree(tree.root, window!, extents), window!.bounds);
             if (all.length > 0) {
               source = "accessibility";
+              collapsed = positionsCollapsed(all);
               const matching = all.filter((element) => matchesFilter(element, input.filter));
               total = matching.length;
               elements = matching.slice(0, max);
@@ -378,7 +430,10 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
         if (element.ref !== undefined) {
           targets.set(n, { kind: "dom", ref: element.ref, role: element.role, name: element.name, enabled: element.enabled, blocked: element.blocked });
         } else if (element.bounds !== undefined && window !== undefined) {
-          targets.set(n, { kind: "screen", bounds: element.bounds, enabled: element.enabled, blocked: element.blocked, role: element.role, name: element.name, windowId: window.id });
+          targets.set(n, {
+            kind: "screen", bounds: element.bounds, enabled: element.enabled, blocked: element.blocked, role: element.role, name: element.name, windowId: window.id,
+            ...(collapsed && element.id !== undefined ? { elementId: element.id, positionUnknown: true, ...(window.pid === undefined ? {} : { pid: window.pid }) } : {})
+          });
         }
       });
       const truncated = total > elements.length;
@@ -391,6 +446,7 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
         // What the model saw, kept so the next numbered action can say what changed.
         ...(source === "accessibility" ? { outline: lines, ...(input.filter === undefined ? {} : { filter: input.filter }), max } : {})
       });
+      if (collapsed) observations.push("This app does not say where its controls are on the screen: click and type by number act through accessibility (no pointer move); x,y clicks use the picture.");
       if (truncated) observations.push(`Showing ${elements.length} of ${total}. Use filter or a larger max.`);
       if (elements.length === 0) observations.push(source === "none" ? "Nothing to number in this window. Use the picture, or guide.show for the person." : "No element matches.");
       if (elements.some((element) => element.blocked)) observations.push("(blocked) fields are never read or typed into. Use ask so the person can fill them.");
@@ -417,7 +473,7 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
             } else {
               const marks: PictureMark[] = [];
               for (const [n, target] of targets) {
-                if (target.kind !== "screen" || marks.length >= MAX_MARKS) continue;
+                if (target.kind !== "screen" || target.positionUnknown === true || marks.length >= MAX_MARKS) continue;
                 marks.push({
                   n,
                   x: (target.bounds.x - picture.origin!.x) * picture.scale!,
