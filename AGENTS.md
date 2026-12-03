@@ -174,6 +174,7 @@ All tool calls logged as JSONL to `~/.osseo/logs/`. Never log passwords, API key
 - **Overlay click-through**: the automatic action card is click-through; small interactive card windows are reserved for Pause/Resume/Stop controls. Fullscreen surfaces are created only for pointer/arrow/highlight/spotlight primitives and must stay click-through. Do not reintroduce a fullscreen surface for ordinary cards.
 - **Overlay updates**: use `manager.updateWidget()` for in-place changes. Do not `dismiss` + `show` on every tick; that causes flicker and resets controls.
 
+- **GTK 4 trees from the cache**: for a GTK 4 app the tree is built from one `org.a11y.atspi.Cache.GetItems` call, positions and text fetched in one batch (`cached_tree` in `accessibility.ts`; calculator 650 ms to 70 ms, identical output). GTK 4 fills its cache lazily, so incomplete nodes are asked for their children (a few rounds) before use; otherwise the tree is walked. `OSSEO_NO_ATSPI_CACHE=1` turns it off. Note: `state_flags` never marks nodes hidden (`pyatspi.STATE_PASSWORD_TEXT` does not exist, so it throws first); the cache path keeps that behaviour.
 - **AT-SPI lookups**: `matches_app` asks for the pid before the app name, because
   one hung app took 14.7 s to answer its name and every lookup then timed out.
   `find` walks 14 levels (web content sits deep below the browser chrome).
