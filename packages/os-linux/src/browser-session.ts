@@ -151,6 +151,12 @@ export function findChromeExecutable(env: NodeJS.ProcessEnv = process.env, searc
  * into SW_HIDE in the child's start-up info, and Chrome's first window honours it, so a headed Chrome would run
  * with a window nobody can see (and `see` could not find it by title).
  */
+/**
+ * Chrome that cannot update itself (a .deb without the updater running, a profile of its own) shows a "Can't update
+ * Chrome" bubble over every page, which covers the agent's view and its picture. This tells it the build is current.
+ */
+export const CHROME_NO_UPDATE_BUBBLE = "--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT";
+
 export function chromeSpawnOptions(headless: boolean, env: NodeJS.ProcessEnv): { stdio: "ignore"; env: NodeJS.ProcessEnv; windowsHide?: true } {
   return { stdio: "ignore", env, ...(headless ? { windowsHide: true as const } : {}) };
 }
@@ -247,9 +253,12 @@ export class BrowserSession implements BrowserAutomation {
 
   /** Profile folder name under browser/profiles: "agent", or a background display's own profile. */
   readonly #profileName: string;
+  /** Added to a visible browser's arguments (a background display passes its window size). */
+  readonly #windowArgs: string[];
 
-  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }; profileName?: string }) {
+  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }; profileName?: string; windowArgs?: string[] }) {
     this.#launch = options.launch;
+    this.#windowArgs = options.windowArgs ?? [];
     this.#profileName = options.profileName ?? "agent";
     this.#platform = options.platform ?? process.platform;
     this.#osseoDir = options.osseoDir;
@@ -269,7 +278,7 @@ export class BrowserSession implements BrowserAutomation {
     const chromeArgs = [
       "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
       "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking",
-      ...(headless ? ["--headless=new", "--disable-gpu"] : []), "about:blank"
+      ...(headless ? ["--headless=new", "--disable-gpu"] : [CHROME_NO_UPDATE_BUBBLE, ...this.#windowArgs]), "about:blank"
     ];
     if (this.#launch !== undefined && !headless) return await this.#connectLaunched(profile, chromeArgs);
     const child = spawn(this.#executable, chromeArgs, chromeSpawnOptions(headless, this.#env));
@@ -737,11 +746,11 @@ const SESSIONS = new Map<string, BrowserSession>();
  * One agent browser per home and profile. A background display passes its own profile name, so its Chrome runs
  * there and never joins (or opens a tab in) a Chrome on the person's screen or another agent's display.
  */
-export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }, profileName = "agent"): BrowserSession {
+export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }, profileName = "agent", windowArgs?: string[]): BrowserSession {
   const key = `${osseoDir}\0${profileName}`;
   let session = SESSIONS.get(key);
   if (session === undefined) {
-    session = new BrowserSession({ osseoDir, profileName, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }) });
+    session = new BrowserSession({ osseoDir, profileName, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }), ...(windowArgs === undefined ? {} : { windowArgs }) });
     SESSIONS.set(key, session);
   }
   return session;

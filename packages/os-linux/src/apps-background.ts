@@ -6,6 +6,7 @@ import type { AppOpenResult, RuntimePolicy } from "@osseo/core";
 import { openLinuxApp } from "./apps.js";
 import { focusLinuxWindow, listLinuxWindows } from "./desktop.js";
 import type { LinuxLookupContext } from "./dependencies.js";
+import { CHROME_NO_UPDATE_BUBBLE } from "./browser-session.js";
 
 /*
  * Opening an app on a background display. Two things differ from the person's screen:
@@ -37,6 +38,14 @@ export function isSnapCommand(command: string): boolean {
  * have, before its first page loads (0.4 s without a session bus, measured). It finds the accessibility bus through
  * AT_SPI_BUS_ADDRESS, so it needs no session bus; "disabled:" keeps it off the person's bus as well.
  */
+/**
+ * The background display has no window manager: Chrome would open at its own default size in the middle and leave
+ * most of the agent's desktop (and its tile in the viewer) empty. It fills the display instead.
+ */
+export function chromeWindowArgs(width = 1280, height = 800): string[] {
+  return ["--window-position=0,0", `--window-size=${width},${height}`];
+}
+
 export function chromeBackgroundEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, DBUS_SESSION_BUS_ADDRESS: "disabled:" };
 }
@@ -76,7 +85,7 @@ export function backgroundBrowserArgs(command: string, profileName: string, osse
   const snap = command.startsWith("/snap/");
   const profile = snap ? path.join(home, "snap", name, "common", "osseo", profileName) : path.join(osseoDir, "browser", "profiles", `${profileName}-${name}`);
   if (FIREFOX.test(command)) return ["--new-instance", "--profile", profile];
-  if (CHROMIUM.test(command)) return [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility"];
+  if (CHROMIUM.test(command)) return [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", ...chromeWindowArgs(), CHROME_NO_UPDATE_BUBBLE];
   return [];
 }
 

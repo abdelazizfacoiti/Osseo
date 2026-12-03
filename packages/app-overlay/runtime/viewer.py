@@ -28,6 +28,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 REFRESH_MS = 500
 EMPTY_CLOSE_SECONDS = 60
 TITLE = "Osseo background view"
+WORKING = "Working on the background display"
 
 # Same commands as the CLI: agent pause / agent resume --pause / agent stop.
 ACTIONS = {
@@ -52,7 +53,7 @@ def read_status(agent_home, have_frame):
         return "Paused"
     if not have_frame:
         return "Waiting for the first picture"
-    return "Working on the background display"
+    return WORKING
 
 
 def current_event_device_name():
@@ -106,6 +107,12 @@ def recorded_displays(agent_home):
 
 def recorded_agents(agent_home):
     """{display: activity} for every recorded display; activity is the agent's last action ({label, outcome, at}) or None."""
+    return {display: record.get("activity") for display, record in recorded_records(agent_home).items()}
+
+
+def recorded_records(agent_home):
+    """{display: record} for every live recorded display, oldest session first. A record holds the activity, the
+    agent's number, the client's name and the window title the server last saw (see writeBackgroundRecord)."""
     found = {}
     folder = os.path.join(run_dir(agent_home), "background-displays")
     try:
@@ -121,10 +128,13 @@ def recorded_agents(agent_home):
             # A record left by a server that died names a display whose X socket is gone: no tile for it.
             live = not display.startswith(":") or os.path.exists(f"/tmp/.X11-unix/X{display[1:]}") if isinstance(display, str) else False
             if isinstance(display, str) and live and display not in found:
-                found[display] = activity if isinstance(activity, dict) else None
+                record["activity"] = activity if isinstance(activity, dict) else None
+                found[display] = record
         except (OSError, ValueError, AttributeError):
             pass
-    return found
+    # Cards in the agents' own order (Agent 1, Agent 2, ...), not by session id.
+    ordered = sorted(found.items(), key=lambda item: (item[1].get("agent") if isinstance(item[1].get("agent"), int) else 999, item[0]))
+    return dict(ordered)
 
 
 def activity_words(activity):
@@ -140,6 +150,124 @@ def activity_words(activity):
     if outcome == "running":
         return f"{label}..."
     return label
+
+
+# Colors (dark theme): card, text, and one color per state of the agent's last action.
+CARD = (0.15, 0.16, 0.18)
+CARD_HOVER = (0.19, 0.21, 0.24)
+TEXT = (0.92, 0.93, 0.95)
+MUTED = (0.60, 0.63, 0.68)
+ACCENT = (0.30, 0.55, 1.0)
+STATE_COLORS = {
+    "running": (0.30, 0.55, 1.0),
+    "done": (0.25, 0.73, 0.31),
+    "failed": (0.97, 0.32, 0.29),
+    "waiting": (0.96, 0.63, 0.04),
+    None: (0.55, 0.58, 0.62),
+}
+HEADER = 28
+FOOTER = 40
+
+
+def ago(stamp, now=None):
+    """'just now', '12 s ago', '3 min ago' for an ISO time; '' when unknown."""
+    if not stamp:
+        return ""
+    try:
+        from datetime import datetime, timezone
+        then = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        seconds = int(((now or datetime.now(timezone.utc)) - then).total_seconds())
+    except (ValueError, TypeError):
+        return ""
+    if seconds < 5:
+        return "just now"
+    if seconds < 60:
+        return f"{seconds} s ago"
+    if seconds < 3600:
+        return f"{seconds // 60} min ago"
+    return f"{seconds // 3600} h ago"
+
+
+BROWSER_SUFFIX = (" - Google Chrome", " — Mozilla Firefox", " - Mozilla Firefox", " - Chromium", " - Brave", " — Blender")
+
+
+def clean_title(title):
+    """A window title without the browser's own name at the end: the card says which agent, not which browser."""
+    title = str(title or "").strip()
+    for suffix in BROWSER_SUFFIX:
+        if title.endswith(suffix) and len(title) > len(suffix):
+            return title[: -len(suffix)]
+    return title
+
+
+def agent_name(display, record, index):
+    """'Agent 2' from the agent's stable number, else its place in the grid."""
+    number = record.get("agent") if isinstance(record, dict) else None
+    return f"Agent {number}" if isinstance(number, int) and number > 0 else f"Agent {index + 1}"
+
+
+def default_size(grid):
+    """About half the monitor's work area for the agents window (two cards side by side stay readable)."""
+    try:
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        area = monitor.get_workarea()
+        if grid:
+            width = max(640, min(1280, int(area.width * 0.5)))
+            return width, max(420, min(int(width * 0.66), area.height - 80))
+        return 640, 400
+    except Exception:
+        return (960, 620) if grid else (640, 400)
+
+
+def card_layout(count, width, height, gap=12):
+    """Card rectangles (x, y, w, h) for `count` agents in a width x height area. Each card holds a header, a 16:10
+    picture and a footer; the grid picks the column count that gives the biggest pictures."""
+    if count <= 0 or width <= 0 or height <= 0:
+        return []
+    best = None
+    for columns in range(1, count + 1):
+        rows = (count + columns - 1) // columns
+        cell_w = (width - gap * (columns + 1)) / columns
+        cell_h = (height - gap * (rows + 1)) / rows
+        picture_w = min(cell_w, (cell_h - HEADER - FOOTER) * 1.6)
+        if picture_w <= 0:
+            continue
+        if best is None or picture_w > best[0]:
+            best = (picture_w, columns, rows)
+    if best is None:
+        best = (1, 1, count)
+    picture_w, columns, rows = best
+    card_w = int(picture_w)
+    card_h = int(picture_w / 1.6) + HEADER + FOOTER
+    used_w = columns * card_w + (columns - 1) * gap
+    used_h = rows * card_h + (rows - 1) * gap
+    left = max(gap, (width - used_w) // 2)
+    top = max(gap, (height - used_h) // 2)
+    cards = []
+    for index in range(count):
+        row, column = divmod(index, columns)
+        cards.append((left + column * (card_w + gap), top + row * (card_h + gap), card_w, card_h))
+    return cards
+
+
+def rounded(cr, x, y, width, height, radius=8):
+    import math
+    cr.new_sub_path()
+    cr.arc(x + width - radius, y + radius, radius, -math.pi / 2, 0)
+    cr.arc(x + width - radius, y + height - radius, radius, 0, math.pi / 2)
+    cr.arc(x + radius, y + height - radius, radius, math.pi / 2, math.pi)
+    cr.arc(x + radius, y + radius, radius, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def fit_text(cr, text, width):
+    """The text, cut with an ellipsis to fit width pixels in the current font."""
+    if cr.text_extents(text).x_advance <= width:
+        return text
+    while text and cr.text_extents(text + "…").x_advance > width:
+        text = text[:-1]
+    return text + "…" if text else ""
 
 
 def grid_layout(count, width, height, gap=8, label=18):
@@ -176,6 +304,8 @@ class ViewerWindow(Gtk.Window):
         self.frames_root = frames_root
         self.tiles = []
         self.activities = {}
+        self.records = {}
+        self.hover = None
         self.controlled = set()
         self.pictures = {}
         self.zoomed = None
@@ -185,7 +315,11 @@ class ViewerWindow(Gtk.Window):
         self.pixbuf = None
         self.frame_mtime = None
         self.set_title(title)
-        self.set_default_size(640, 400)
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            # The pictures sit on a dark ground; the buttons and the status line follow it.
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+        self.set_default_size(*default_size(frames_root is not None))
         if offset > 0:
             # Several agents, several viewers: start each a little apart so none hides another.
             self.move(40 + 60 * offset, 40 + 60 * offset)
@@ -199,8 +333,10 @@ class ViewerWindow(Gtk.Window):
         self.area.set_hexpand(True)
         self.area.set_vexpand(True)
         self.area.connect("draw", self.on_draw)
-        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         self.area.connect("button-press-event", self.on_area_press)
+        self.area.connect("motion-notify-event", self.on_motion)
+        self.area.connect("leave-notify-event", lambda *_: self.set_hover(None))
         box.pack_start(self.area, True, True, 0)
         self.status = Gtk.Label(label="")
         self.status.set_xalign(0)
@@ -229,6 +365,8 @@ class ViewerWindow(Gtk.Window):
             button.set_can_focus(False)
             button.set_focus_on_click(False)
             button.connect("clicked", self.on_button, key)
+            if key == "stop":
+                button.get_style_context().add_class("destructive-action")
             row.pack_start(button, True, True, 0)
             self.buttons[key] = button
         box.pack_start(row, False, False, 0)
@@ -243,6 +381,10 @@ class ViewerWindow(Gtk.Window):
             Gtk.main_quit()
             return False
         self.refresh()
+        # "12 s ago" under each card moves on even when no picture changed.
+        self.ticks = getattr(self, "ticks", 0) + 1
+        if self.frames_root is not None and self.tiles and self.ticks % 2 == 0:
+            self.area.queue_draw()
         return True
 
     def on_take(self, _button):
@@ -262,7 +404,11 @@ class ViewerWindow(Gtk.Window):
         self.take.set_label("Hide its window" if showing else "Take control")
 
     def load_grid(self):
-        agents = recorded_agents(self.agent_home)
+        records = recorded_records(self.agent_home)
+        if records != self.records:
+            self.records = records
+            self.area.queue_draw()
+        agents = {display: record.get("activity") for display, record in records.items()}
         # An empty master window is clutter: close it a minute after the last agent's desktop is gone. The next
         # background session opens it again by itself (openAgentsViewer).
         if agents:
@@ -311,13 +457,36 @@ class ViewerWindow(Gtk.Window):
         self.refresh()
         self.area.queue_draw()
 
+    def tile_at(self, px, py):
+        for display, (x, y, width, height) in zip(self.tiles, self.tile_rects):
+            if x <= px <= x + width and y <= py <= y + height:
+                return display
+        return None
+
+    def set_hover(self, display):
+        if display == self.hover:
+            return
+        self.hover = display
+        window = self.area.get_window()
+        if window is not None:
+            cursor = Gdk.Cursor.new_from_name(window.get_display(), "pointer") if display is not None else None
+            window.set_cursor(cursor)
+        self.area.queue_draw()
+
+    def on_motion(self, _area, event):
+        if self.frames_root is None or self.zoomed is not None:
+            return False
+        self.set_hover(self.tile_at(event.x, event.y))
+        return False
+
     def on_area_press(self, _area, event):
         if self.frames_root is None or self.zoomed is not None or event.button != 1:
             return False
-        for display, (x, y, width, height) in zip(self.tiles, self.tile_rects):
-            if x <= event.x <= x + width and y <= event.y <= y + height + 18:
-                self.zoom(display)
-                return True
+        display = self.tile_at(event.x, event.y)
+        if display is not None:
+            self.set_hover(None)
+            self.zoom(display)
+            return True
         return False
 
     def load_frame(self):
@@ -344,12 +513,19 @@ class ViewerWindow(Gtk.Window):
         have = any(picture is not None for picture in self.pictures.values())
         state = read_status(self.agent_home, have) if self.tiles else "No agent is working in the background"
         if self.zoomed is not None:
-            self.status.set_text(f"Agent on {self.zoomed}: {activity_words(self.activities.get(self.zoomed))}. {state}.")
+            title = clean_title((self.records.get(self.zoomed) or {}).get("windowTitle"))
+            where = f" in {title}" if title else ""
+            self.status.set_text(f"{self.name_of(self.zoomed)}{where} · {activity_words(self.activities.get(self.zoomed))}" + ("" if state == WORKING else f" · {state}"))
         else:
             count = len(self.tiles)
             waiting = sum(1 for activity in self.activities.values() if activity and activity.get("outcome") == "waiting")
             extra = f", {waiting} waiting for you" if waiting else ""
-            self.status.set_text(f"{count} agent{'s' if count != 1 else ''}{extra}: {state}" + (". Click one to see it whole." if count else ""))
+            text = f"{count} agent{'s' if count != 1 else ''} in the background{extra}" + ("" if state == WORKING else f" · {state}") + " · Click one to see it whole"
+            self.status.set_text(text if count else "")
+        # Nothing to pause or stop without an agent: the buttons come back with the first one.
+        for button in self.buttons.values():
+            button.set_visible(bool(self.tiles) or self.frames_root is None)
+        self.status.set_visible(bool(self.tiles) or self.frames_root is None)
 
     def on_draw(self, widget, cr):
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
@@ -362,39 +538,110 @@ class ViewerWindow(Gtk.Window):
         draw_picture(cr, self.pixbuf, 0, 0, width, height)
         return False
 
+    def name_of(self, display):
+        record = self.records.get(display) or {}
+        index = self.tiles.index(display) if display in self.tiles else 0
+        name = agent_name(display, record, index)
+        client = record.get("client")
+        return f"{name} · {client}" if client else name
+
+    def global_badge(self):
+        """Paused or Stopped holds for every agent at once (the run-state flags are shared): one word for each card."""
+        state = read_status(self.agent_home, True)
+        return state if state in ("Paused", "Stopped", "Waiting for you") else None
+
     def draw_grid(self, cr, width, height):
+        cr.select_font_face("Sans")
+        if not self.tiles:
+            self.tile_rects = []
+            cr.set_source_rgb(*TEXT)
+            cr.set_font_size(15)
+            line = "No agent is working in the background"
+            extent = cr.text_extents(line)
+            cr.move_to((width - extent.x_advance) / 2, height / 2 - 6)
+            cr.show_text(line)
+            cr.set_source_rgb(*MUTED)
+            cr.set_font_size(12)
+            hint = "Ask an agent to work in the background: its desktop appears here."
+            extent = cr.text_extents(hint)
+            cr.move_to((width - extent.x_advance) / 2, height / 2 + 16)
+            cr.show_text(hint)
+            return False
         if self.zoomed is not None:
             picture = self.pictures.get(self.zoomed)
             if picture is not None:
                 draw_picture(cr, picture[1], 0, 0, width, height)
             self.tile_rects = []
             return False
-        self.tile_rects = grid_layout(len(self.tiles), width, height)
-        for display, (x, y, tile_w, tile_h) in zip(self.tiles, self.tile_rects):
-            cr.set_source_rgb(0.18, 0.18, 0.18)
-            cr.rectangle(x, y, tile_w, tile_h)
+        self.tile_rects = card_layout(len(self.tiles), width, height)
+        badge = self.global_badge()
+        for display, (x, y, card_w, card_h) in zip(self.tiles, self.tile_rects):
+            record = self.records.get(display) or {}
+            activity = self.activities.get(display)
+            outcome = activity.get("outcome") if activity else None
+            waiting = outcome == "waiting"
+            rounded(cr, x, y, card_w, card_h)
+            cr.set_source_rgb(*(CARD_HOVER if display == self.hover else CARD))
+            cr.fill()
+            # Header: state dot, agent name and client, display at the right.
+            cr.set_source_rgb(*STATE_COLORS.get(outcome, STATE_COLORS[None]))
+            cr.arc(x + 14, y + HEADER / 2, 4.5, 0, 6.2832)
+            cr.fill()
+            cr.set_font_size(12.5)
+            cr.set_source_rgb(*TEXT)
+            cr.move_to(x + 26, y + HEADER / 2 + 4.5)
+            cr.show_text(fit_text(cr, self.name_of(display), card_w - 90))
+            cr.set_font_size(11)
+            cr.set_source_rgb(*MUTED)
+            tag = display
+            extent = cr.text_extents(tag)
+            cr.move_to(x + card_w - 10 - extent.x_advance, y + HEADER / 2 + 4)
+            cr.show_text(tag)
+            # Picture.
+            picture_y = y + HEADER
+            picture_h = card_h - HEADER - FOOTER
+            cr.set_source_rgb(0.08, 0.08, 0.09)
+            cr.rectangle(x, picture_y, card_w, picture_h)
             cr.fill()
             picture = self.pictures.get(display)
             if picture is not None:
-                draw_picture(cr, picture[1], x, y, tile_w, tile_h)
-            activity = self.activities.get(display)
-            waiting = bool(activity) and activity.get("outcome") == "waiting"
-            if waiting:
-                # An agent waiting for the person gets an amber edge, so it stands out among the tiles.
-                cr.set_source_rgb(0.96, 0.62, 0.04)
-                cr.set_line_width(3)
-                cr.rectangle(x + 1.5, y + 1.5, tile_w - 3, tile_h - 3)
+                draw_picture(cr, picture[1], x, picture_y, card_w, picture_h)
+            else:
+                cr.set_source_rgb(*MUTED)
+                cr.set_font_size(11)
+                text = "Waiting for the first picture"
+                extent = cr.text_extents(text)
+                cr.move_to(x + (card_w - extent.x_advance) / 2, picture_y + picture_h / 2)
+                cr.show_text(text)
+            if badge is not None:
+                cr.set_font_size(12)
+                extent = cr.text_extents(badge)
+                pad = 8
+                bx, by = x + card_w - extent.x_advance - 2 * pad - 8, picture_y + 8
+                rounded(cr, bx, by, extent.x_advance + 2 * pad, 22, 11)
+                cr.set_source_rgba(0.96, 0.63, 0.04, 0.95) if badge != "Stopped" else cr.set_source_rgba(0.97, 0.32, 0.29, 0.95)
+                cr.fill()
+                cr.set_source_rgb(0.1, 0.1, 0.1)
+                cr.move_to(bx + pad, by + 15)
+                cr.show_text(badge)
+            # Footer: the window it works in, then the last action and how long ago.
+            cr.set_font_size(11.5)
+            cr.set_source_rgb(*TEXT)
+            title = clean_title(record.get("windowTitle")) or "No window yet"
+            cr.move_to(x + 10, y + card_h - FOOTER + 15)
+            cr.show_text(fit_text(cr, str(title), card_w - 20))
+            cr.set_font_size(11)
+            cr.set_source_rgb(*(STATE_COLORS["waiting"] if waiting else MUTED))
+            when = ago(activity.get("at")) if activity else ""
+            line = activity_words(activity) + (f" · {when}" if when else "")
+            cr.move_to(x + 10, y + card_h - 10)
+            cr.show_text(fit_text(cr, line, card_w - 20))
+            # Edge: amber while it waits for the person, blue under the pointer.
+            if waiting or display == self.hover:
+                rounded(cr, x + 1, y + 1, card_w - 2, card_h - 2)
+                cr.set_line_width(2)
+                cr.set_source_rgb(*(STATE_COLORS["waiting"] if waiting else ACCENT))
                 cr.stroke()
-            cr.select_font_face("Sans")
-            cr.set_font_size(12)
-            cr.set_source_rgb(0.85, 0.85, 0.85)
-            cr.move_to(x + 2, y + tile_h + 14)
-            title = f"Agent on {display}"
-            cr.show_text(title)
-            extent = cr.text_extents(title)
-            cr.set_source_rgb(0.96, 0.62, 0.04) if waiting else cr.set_source_rgb(0.6, 0.6, 0.6)
-            cr.move_to(x + 2 + extent.x_advance + 10, y + tile_h + 14)
-            cr.show_text(activity_words(activity))
         return False
 
     def on_button(self, _button, key):

@@ -74,7 +74,37 @@ async function pruneDeadBackgroundRecords(osseoDir: string, own?: { sessionId: s
   try { if (!live((JSON.parse(await readFile(latest, "utf8")) as { display?: unknown }).display)) await rm(latest, { force: true }); } catch { /* None. */ }
 }
 
-async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined, activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }, hostWindowPid?: number): Promise<void> {
+/** What the viewer shows on an agent's tile besides its picture. */
+interface TileDetails {
+  activity?: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string };
+  hostWindowPid?: number;
+  /** The agent's stable number (its profile slot): "Agent 1". */
+  agent?: number;
+  /** The MCP client that drives it, as a person would name it ("Claude Code"). */
+  client?: string;
+  /** Title of the window it works in on its display (the page title for the agent's browser). */
+  windowTitle?: string;
+  since?: string;
+}
+
+const CLIENT_NAMES: Array<[RegExp, string]> = [
+  [/claude[-_ ]?code|^claude$/i, "Claude Code"],
+  [/codex/i, "Codex"],
+  [/opencode/i, "opencode"],
+  [/copilot/i, "Copilot"],
+  [/visual studio code|^vscode/i, "VS Code"],
+  [/cursor/i, "Cursor"],
+  [/gemini/i, "Gemini CLI"]
+];
+
+/** A client name from the MCP handshake, as the person knows it; unknown names are kept, shortened. */
+export function friendlyClientName(name: string | undefined): string | undefined {
+  if (name === undefined || name.trim() === "") return undefined;
+  for (const [pattern, label] of CLIENT_NAMES) if (pattern.test(name)) return label;
+  return name.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 32) || undefined;
+}
+
+async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined, details: TileDetails = {}): Promise<void> {
   const directory = path.join(osseoDir, "run", "background-displays");
   const own = path.join(directory, `${sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120)}.json`);
   const latest = path.join(osseoDir, "run", "background-display.json");
@@ -88,8 +118,9 @@ async function writeBackgroundRecord(osseoDir: string, sessionId: string, displa
   if (display !== undefined) {
     // The viewer shows `activity` under the agent's tile: a short public label (as on the task card), never typed text.
     // hostWindowPid: the hidden display's holder window, which `osseo viewer show|hide` signals (Take control).
-    await write(own, { display, sessionId, ...(hostWindowPid === undefined ? {} : { hostWindowPid }), ...(activity === undefined ? {} : { activity }) });
-    if (activity === undefined) await write(latest, { display });
+    const known = Object.fromEntries(Object.entries(details).filter(([, value]) => value !== undefined));
+    await write(own, { display, sessionId, ...known });
+    if (details.activity === undefined) await write(latest, { display });
     return;
   }
   await rm(own, { force: true });
@@ -185,6 +216,7 @@ import {
   closePythonWorkersFor,
   openLinuxAppInBackground,
   chromeBackgroundEnvironment,
+  chromeWindowArgs,
   startBackgroundDisplay,
   PortalSession,
   createPortalDesktop,
@@ -245,6 +277,30 @@ function activitySummary(tool: AnyOsseoToolDefinition, input: unknown): string {
   } catch {
     return "Computer action";
   }
+}
+
+/**
+ * The line under an agent's card in the viewer: what it does, a little more precisely than the card label (the page's
+ * host, the app's name, key names, a direction), and never typed text. The viewer shows the agent's screen anyway.
+ */
+export function tileActionLabel(toolName: string, input: unknown, fallback: string): string {
+  const value = (input ?? {}) as Record<string, unknown>;
+  const text = (key: string): string | undefined => (typeof value[key] === "string" && (value[key] as string).trim() !== "" ? (value[key] as string).trim() : undefined);
+  const name = toolName.replace(/^mcp__[^_]+__/, "");
+  if ((name === "open" || name === "browser.open" || name === "app.open_url") && text("url") !== undefined) {
+    try { return `Open ${new URL(text("url")!).hostname.replace(/^www\./, "")}`; } catch { return "Open a page"; }
+  }
+  if ((name === "open" || name === "app.open") && (text("app") ?? text("appName")) !== undefined) return `Open ${(text("app") ?? text("appName"))!.slice(0, 40)}`;
+  if (name === "see" || name === "desktop.screenshot" || name === "screen.read") return "Look at the screen";
+  if (name === "key" || name === "desktop.hotkey") {
+    const keys = value.sequence ?? value.keys;
+    const words = (Array.isArray(keys) ? keys : [keys]).filter((key): key is string => typeof key === "string" && /^[A-Za-z0-9_+\- ]{1,30}$/.test(key));
+    return words.length === 0 ? "Press keys" : `Press ${words.slice(0, 4).join(", ")}`;
+  }
+  if (name === "scroll" && text("direction") !== undefined) return `Scroll ${text("direction")}`;
+  if (name === "type" || name === "desktop.type_text") return "Type text";
+  if (name === "wait") return text("window") !== undefined ? "Wait for a window" : "Wait for the page";
+  return fallback;
 }
 
 function activityOutcome(result: ToolResult): ActivityStatusOutcome {
@@ -397,9 +453,29 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   const cardsQuiet = (): boolean => backgroundDisplay !== undefined || hiddenDesktop !== undefined;
   // The viewer's tile line, written in call order (a call's start never lands after its end).
   let tileWrites: Promise<void> = Promise.resolve();
-  const writeTile = (display: string | undefined, activity: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }): void => {
+  let clientLabel: string | undefined;
+  let backgroundSince: string | undefined;
+  let lastWindowTitle: string | undefined;
+  const tileDetails = (activity?: TileDetails["activity"]): TileDetails => ({
+    ...(activity === undefined ? {} : { activity }),
+    ...(backgroundDisplay?.hostWindowPid === undefined ? {} : { hostWindowPid: backgroundDisplay.hostWindowPid }),
+    ...(profileSlot === undefined ? {} : { agent: profileSlot }),
+    ...(clientLabel === undefined ? {} : { client: clientLabel }),
+    ...(lastWindowTitle === undefined ? {} : { windowTitle: lastWindowTitle }),
+    ...(backgroundSince === undefined ? {} : { since: backgroundSince })
+  });
+  const writeTile = (display: string | undefined, activity: { label: string; outcome: "running" | "done" | "failed" | "waiting"; at: string }, readTitle = false): void => {
     if (display === undefined) return;
-    tileWrites = tileWrites.then(() => ((backgroundDisplay?.display ?? hiddenDesktop?.name) === display ? writeBackgroundRecord(config.osseoDir, sessionId, display, activity, backgroundDisplay?.hostWindowPid) : undefined)).catch(() => undefined);
+    tileWrites = tileWrites.then(async () => {
+      if ((backgroundDisplay?.display ?? hiddenDesktop?.name) !== display) return;
+      if (readTitle) {
+        // The window the agent works in, read on its own display after the call (a few ms, background only).
+        const active = await Promise.race([context.linux.getActiveWindow().catch(() => undefined), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 400))]);
+        const title = active?.activeWindow?.title?.trim();
+        if (title !== undefined && title !== "") lastWindowTitle = title.slice(0, 120);
+      }
+      await writeBackgroundRecord(config.osseoDir, sessionId, display, tileDetails(activity));
+    }).catch(() => undefined);
   };
   const releaseSlot = (): void => {
     if (profileSlot !== undefined) { try { releaseProfileSlot(config.osseoDir, sessionId, profileSlot); } catch { /* A leftover lock frees itself when this process ends. */ } }
@@ -415,7 +491,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
         releaseSlot();
         throw new Error(`background_display_unavailable: ${error instanceof Error ? error.message : String(error)}`);
       }
-      await writeBackgroundRecord(config.osseoDir, sessionId, hiddenDesktop.name).catch(() => undefined);
+      backgroundSince = new Date().toISOString();
+      lastWindowTitle = undefined;
+      await writeBackgroundRecord(config.osseoDir, sessionId, hiddenDesktop.name, tileDetails()).catch(() => undefined);
       return;
     }
     const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible" });
@@ -425,7 +503,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     desktopContext.env = started.env;
     await pruneDeadBackgroundRecords(config.osseoDir, { sessionId, display: started.display }).catch(() => undefined);
     // The viewer reads this to find the display; it holds only the display name.
-    await writeBackgroundRecord(config.osseoDir, sessionId, started.display, undefined, started.hostWindowPid).catch(() => undefined);
+    backgroundSince = new Date().toISOString();
+    lastWindowTitle = undefined;
+    await writeBackgroundRecord(config.osseoDir, sessionId, started.display, tileDetails()).catch(() => undefined);
     if (executionNow.backgroundViewer !== false) openAgentsViewer();
   };
   /**
@@ -636,7 +716,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       ...(config.execution?.yieldToUser === false || backgroundDisplay !== undefined || hiddenDesktop !== undefined ? {} : { userIdleMs: () => readUserIdleMs() }),
       browser: backgroundDisplay === undefined && hiddenDesktop === undefined
         ? getBrowserSession(config.osseoDir)
-        : getBrowserSession(config.osseoDir, backgroundDisplay === undefined ? undefined : chromeBackgroundEnvironment(backgroundDisplay.env), hiddenDesktop === undefined ? undefined : ((desk) => (executable: string, args: string[]) => desk.launch(launchCommand(executable, args)))(hiddenDesktop), backgroundProfile()),
+        : getBrowserSession(config.osseoDir, backgroundDisplay === undefined ? undefined : chromeBackgroundEnvironment(backgroundDisplay.env), hiddenDesktop === undefined ? undefined : ((desk) => (executable: string, args: string[]) => desk.launch(launchCommand(executable, args)))(hiddenDesktop), backgroundProfile(), backgroundDisplay === undefined ? undefined : chromeWindowArgs(backgroundDisplay.width, backgroundDisplay.height)),
       focusWindow: (input) => focusLinuxWindow(input, desktopContext),
       hotkey: (input) => sendLinuxHotkey(input, desktopContext),
       typeText: (input, options) => typeLinuxText(input, desktopContext, options),
@@ -806,6 +886,13 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     }
   );
 
+  server.oninitialized = () => {
+    clientLabel = friendlyClientName(server.getClientVersion()?.name);
+    // A session that started in background wrote its tile before the handshake: name it now.
+    const display = backgroundDisplay?.display ?? hiddenDesktop?.name;
+    if (display !== undefined) tileWrites = tileWrites.then(() => writeBackgroundRecord(config.osseoDir, sessionId, display, tileDetails())).catch(() => undefined);
+  };
+
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: listResourceEntries()
   }));
@@ -874,7 +961,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     const showActionCard = !quiet && shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode);
     const trackActivity = !quiet && shouldShowActivityCard(tool.name, activityMode);
     // Every call but the bookkeeping ones names what the agent does under its tile in the viewer.
-    const tileLabel = quiet && !["status", "task.list", "task.get", "agent.status"].includes(tool.name) ? activitySummary(tool, rawInput) : undefined;
+    const tileLabel = quiet && !["status", "task.list", "task.get", "agent.status"].includes(tool.name) ? tileActionLabel(tool.name, rawInput, activitySummary(tool, rawInput)) : undefined;
     const tileDisplay = (): string | undefined => backgroundDisplay?.display ?? hiddenDesktop?.name;
     if (tileLabel !== undefined) writeTile(tileDisplay(), { label: tileLabel, outcome: "running", at: new Date().toISOString() });
     if (showActionCard) recordActivity(config.osseoDir, sessionId, activityMode, tool.name, "started", actionOverlay);
@@ -926,7 +1013,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     }
     if (tileLabel !== undefined && tileDisplay() !== undefined) {
       const outcome = result.error?.code === "confirmation_required" ? "waiting" : result.ok ? "done" : "failed";
-      writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() });
+      writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() }, true);
     }
     if (!quiet) { try { await taskActivity?.observe(tool.name, result); } catch { /* Task card updates are advisory. */ } }
     return toMcpToolResult(result, config.output?.verbosity ?? "lean", resultState);
