@@ -29,6 +29,7 @@ REFRESH_MS = 500
 EMPTY_CLOSE_SECONDS = 60
 TITLE = "Osseo background view"
 ALL_LABELS = {"pause": "Pause all", "resume": "Resume all", "stop": "Stop all"}
+TAKE_REASON = "The person took control of this agent's desktop. Wait: the pause ends when they give control back."
 AGENT_LABELS = {"pause": "Pause this agent", "resume": "Resume this agent", "stop": "Stop this agent"}
 WORKING = "Working on the background display"
 
@@ -416,15 +417,35 @@ class ViewerWindow(Gtk.Window):
         showing = self.zoomed not in self.controlled
         env = dict(os.environ)
         env["OSSEO_HOME"] = self.agent_home
+        session = (self.records.get(self.zoomed) or {}).get("sessionId")
+        quiet = {"env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         try:
-            subprocess.Popen(self.cli + ["viewer", "show" if showing else "hide", "--display", self.zoomed], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(self.cli + ["viewer", "show" if showing else "hide", "--display", self.zoomed], **quiet)
         except OSError:
             return
+        # While the person uses the agent's desktop, the agent waits: two hands on one mouse fight. Only this agent
+        # is paused, and handing it back resumes it only when Take control paused it (not a pause from elsewhere)
+        # and the press came from real hardware, like every Resume.
+        taken = getattr(self, "take_paused", set())
+        self.take_paused = taken
+        if session and showing and session_state(self.agent_home, session) is None:
+            try:
+                subprocess.Popen(self.cli + ["agent", "pause", "--session", str(session), "--reason", TAKE_REASON], **quiet)
+                taken.add(self.zoomed)
+            except OSError:
+                pass
+        elif session and not showing and self.zoomed in taken:
+            taken.discard(self.zoomed)
+            if physical_source():
+                try:
+                    subprocess.Popen(self.cli + ["agent", "resume", "--pause", "--session", str(session)], **quiet)
+                except OSError:
+                    pass
         if showing:
             self.controlled.add(self.zoomed)
         else:
             self.controlled.discard(self.zoomed)
-        self.take.set_label("Hide its window" if showing else "Take control")
+        self.take.set_label("Give back control" if showing else "Take control")
 
     def load_grid(self):
         records = recorded_records(self.agent_home)
@@ -479,7 +500,7 @@ class ViewerWindow(Gtk.Window):
             self.take.hide()
         else:
             self.back.show()
-            self.take.set_label("Hide its window" if display in self.controlled else "Take control")
+            self.take.set_label("Give back control" if display in self.controlled else "Take control")
             self.take.show()
         self.refresh()
         self.area.queue_draw()

@@ -44,7 +44,7 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
   (`background-1`, `background-2`, ...), so a site you log into once through Take control stays logged in for the
   next background session. Each agent session gets its own background display, so several agents can
   work at once. On Linux the agents' desktops stay hidden and one window, Osseo agents, opens by itself with a tile
-  per agent and its last action (click one to see it whole; Take control brings that desktop in front of you).
+  per agent and its last action (click one to see it whole; Take control brings that desktop in front of you and pauses that agent until you press Give back control).
   Cards and the side panel stay away in background placement; approvals still ask. `execution.backgroundWindow:
   "visible"` keeps each desktop's window on screen, `execution.backgroundViewer: false` stops the window opening
   by itself; `osseo viewer start --separate` opens one window per agent, as on Windows. Every desktop action works there, including reading
