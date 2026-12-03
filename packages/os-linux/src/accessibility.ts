@@ -859,9 +859,10 @@ def cached_tree(root_index, root):
             loop.run()
 
     # GTK 4 fills its cache as objects are first asked for: a fresh app, or a menu never opened, lists only part of
-    # the tree. Asking an incomplete node for its children creates them; a few rounds make the cache whole, or the
+    # the tree. Asking an incomplete node for its children creates them; a round per level makes the cache whole, or the
     # tree is walked instead.
-    for _round in range(6):
+    # One round fills about one level of the tree; a GTK 4 window is rarely deeper than 16 (calculator: 9).
+    for _round in range(16):
         nodes, children = load_items(call(bus, "/org/a11y/atspi/cache", "org.a11y.atspi.Cache", "GetItems", None, 2000)[0])
         missing = [path for path, info in nodes.items() if path != root_path and len(children.get(path, [])) < info["count"]]
         if not missing:
