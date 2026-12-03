@@ -444,6 +444,25 @@ describe("governed tool runner", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("shows one timeline row for a call and none for the calls it makes inside, except plan steps", async () => {
+    const home = await tempHome();
+    const context = makeContext(home, []);
+    const labels: string[] = [];
+    context.actionTimeline = { recorded: 0, begin: (tool: string) => { labels.push(tool); return async () => undefined; } } as unknown as NonNullable<OsseoMcpContext["actionTimeline"]>;
+    const inner = writeTool(async () => undefined);
+    inner.execution = { ...stateChanging(), requiresConfirmationToken: false };
+    const outer = (name: string) => ({
+      ...writeTool(async () => { await runTool(inner, { value: "inside" }, context); }),
+      name,
+      execution: { ...stateChanging(), requiresConfirmationToken: false }
+    }) as typeof inner;
+    expect((await runTool(outer("see"), { value: "look" }, context)).ok).toBe(true);
+    expect(labels).toEqual(["see"]);
+    labels.length = 0;
+    expect((await runTool(outer("computer.run_steps"), { value: "plan" }, context)).ok).toBe(true);
+    expect(labels).toEqual(["computer.run_steps", "test.write"]);
+  });
+
   it("shows an automatic action card before and during state-changing work", async () => {
     const home = await tempHome();
     const showWidget = vi.fn(async (_widget: OverlayWidget) => ({ ok: true, errors: [] }));
@@ -465,7 +484,7 @@ describe("governed tool runner", () => {
     const result = await runTool(tool, { value: "hello" }, context);
     expect(result.ok).toBe(true);
     expect(showWidget).toHaveBeenCalledTimes(1);
-    expect(showWidget.mock.calls[0]?.[0]).toMatchObject({ widgetId: "action-card", title: "Osseo · test.write" });
+    expect(showWidget.mock.calls[0]?.[0]).toMatchObject({ widgetId: "action-card", title: "Osseo" });
     expect(updateWidget).toHaveBeenCalled();
 
     const readTool: OsseoToolDefinition<Record<string, never>, unknown> = {

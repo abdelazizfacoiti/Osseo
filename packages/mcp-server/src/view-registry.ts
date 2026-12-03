@@ -109,7 +109,9 @@ export function lookupTarget(
     }
     if (target.kind === "screen") {
       const now_ = await currentBounds(view);
-      if (view.windowBounds === undefined || now_ === undefined || !sameBounds(view.windowBounds, now_)) {
+      // A control reached through accessibility does not depend on where the window is; it only has to still exist.
+      const positionFree = target.positionUnknown === true && now_ !== undefined;
+      if (!positionFree && (view.windowBounds === undefined || now_ === undefined || !sameBounds(view.windowBounds, now_))) {
         return { ok: false, code: "view_stale", message: "The window moved or resized since this view, or is gone. Call see again." };
       }
     }

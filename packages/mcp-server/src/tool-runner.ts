@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
   ConfirmationError,
@@ -835,11 +836,36 @@ function noteRepeatedCall(context: OsseoMcpContext, toolName: string, input: unk
   return entry.times.length;
 }
 
+/** The visible call (card and timeline row) a nested call runs inside, if any. */
+interface ShownScope { tool: string; shown: boolean; parent: ShownScope | undefined }
+const SHOWN_SCOPE = new AsyncLocalStorage<ShownScope>();
+/** Wrappers whose nested calls are the real steps the person should see (plans). */
+const SHOWS_NESTED = new Set(["computer.run_steps", "steps"]);
+
+/** True when an outer call already shows this work: `see` takes a screenshot, and one row "Look at the screen" says it. */
+function insideShownCall(): boolean {
+  for (let scope = SHOWN_SCOPE.getStore(); scope !== undefined; scope = scope.parent) {
+    if (scope.shown) return !SHOWS_NESTED.has(scope.tool);
+  }
+  return false;
+}
+
 export async function runTool<Input>(
   tool: AnyOsseoToolDefinition<OsseoMcpContext>,
   input: Input,
   context: OsseoMcpContext,
   options: { previewOnly?: boolean } = {}
+): Promise<ToolResult> {
+  const scope: ShownScope = { tool: tool.name, shown: false, parent: SHOWN_SCOPE.getStore() };
+  return SHOWN_SCOPE.run(scope, () => runToolInScope(tool, input, context, options, scope));
+}
+
+async function runToolInScope<Input>(
+  tool: AnyOsseoToolDefinition<OsseoMcpContext>,
+  input: Input,
+  context: OsseoMcpContext,
+  options: { previewOnly?: boolean },
+  scope: ShownScope
 ): Promise<ToolResult> {
   const startedAt = Date.now();
   if (tool.name === "task.create") {
@@ -854,7 +880,8 @@ export async function runTool<Input>(
   const audit: AuditMeta = { inputSummary: "Tool call", preview: false, timings: emptyTimings() };
   await traceEvent(context, tool.name, "start", startedAt, { riskLevel: tool.riskLevel, ok: true });
   let action: ToolActionHandle | undefined;
-  const visibleAction = shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode) && inputPassesSchema(tool, input);
+  const visibleAction = shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode) && inputPassesSchema(tool, input) && !insideShownCall();
+  scope.shown = visibleAction;
   // Preview-only nested plan steps are not actions the user should see happen.
   const finishTimelineEntry = visibleAction && options.previewOnly !== true ? context.actionTimeline?.begin(tool.name, input) : undefined;
   const recordedBefore = context.actionTimeline?.recorded ?? 0;
