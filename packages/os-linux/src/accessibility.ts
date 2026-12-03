@@ -505,6 +505,11 @@ app_name_filter = input_data.get("appName")
 window_id_filter = input_data.get("windowId")
 pid_filter = input_data.get("pid")
 element_id_filter = input_data.get("elementId")
+target_path = element_id_filter.split(":", 1)[1] if isinstance(element_id_filter, str) and ":" in element_id_filter else None
+
+def on_target_path(parts):
+    walked = "/".join(parts)
+    return target_path == walked or target_path.startswith(walked + "/")
 query = normalize(input_data.get("query"))
 role_hint = normalize(input_data.get("role"))
 action_name = normalize(input_data.get("actionName"))
@@ -716,6 +721,10 @@ def visit(node, depth, root_index, path_parts, app_name_ctx, window_title_ctx):
             child_count = 0
 
         for child_index in range(child_count):
+            # An element id is the path of child indices: only the branch leading to it is walked (a whole GTK 4
+            # app took most of a second per press).
+            if target_path is not None and not on_target_path(path_parts + [str(child_index)]):
+                continue
             try:
                 child = node.getChildAtIndex(child_index)
             except Exception:
