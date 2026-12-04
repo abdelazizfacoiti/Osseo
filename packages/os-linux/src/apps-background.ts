@@ -81,6 +81,8 @@ function seedFirefoxProfile(profile: string): void {
 
 export function backgroundBrowserArgs(command: string, profileName: string, osseoDir: string, home = os.homedir()): string[] {
   if (BLENDER.test(command)) return ["--gpu-backend", "opengl"];
+  // Text editors restore the person's last session (their open files) on start: run a fresh instance instead.
+  if (/(?:^|\/)(?:gnome-text-editor|gedit)$/.test(command)) return ["--standalone"];
   const name = path.basename(command);
   const snap = command.startsWith("/snap/");
   const profile = snap ? path.join(home, "snap", name, "common", "osseo", profileName) : path.join(osseoDir, "browser", "profiles", `${profileName}-${name}`);
@@ -90,7 +92,7 @@ export function backgroundBrowserArgs(command: string, profileName: string, osse
 }
 
 export async function openLinuxAppInBackground(
-  input: { appName: string },
+  input: { appName: string; files?: string[] },
   policy: RuntimePolicy,
   context: LinuxLookupContext & { osseoDir?: string },
   profileName: string,

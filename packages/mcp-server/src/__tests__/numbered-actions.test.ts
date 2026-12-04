@@ -304,6 +304,12 @@ describe("open, windows, wait, ask, steps, status", () => {
     expect(tools.get("open")!.inputSchema.safeParse({}).success).toBe(false);
   });
 
+  it("open: an app with a file passes the file on; a file without an app is refused", async () => {
+    await call("open", { app: "gnome-text-editor", file: "/tmp/notes.txt" });
+    expect(calls[0]).toEqual({ name: "app.open", input: { appName: "gnome-text-editor", file: "/tmp/notes.txt" } });
+    expect(tools.get("open")!.inputSchema.safeParse({ url: "https://x", file: "/tmp/a" }).success).toBe(false);
+  });
+
   it("windows lists, or focuses by id", async () => {
     await call("windows", {});
     await call("windows", { focus: "w2" });

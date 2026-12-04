@@ -76,7 +76,8 @@ async function settle(tool: string, result: ToolResult, context: OsseoMcpContext
     if (seen.changeCount > 0) done.observations = done.observations.map((line) => line.replace(/ No visible change in the window:.*$/s, ""));
   } else {
     done.data = { ...data, changes: [], changeCount: 0, structure: "unavailable", structureReason: seen.reason };
-    done.observations = [...done.observations, `The window's controls could not be compared (${seen.reason}); judged by pixels.`];
+    // No earlier see of this window is the normal case for keys and typing without a number: nothing to report.
+    if (seen.reason !== "no_view") done.observations = [...done.observations, `The window's controls could not be compared (${seen.reason}); judged by pixels.`];
   }
   return done;
 }
@@ -257,11 +258,13 @@ const dragInput = z.object({
 
 const openInput = z.object({
   app: z.string().trim().min(1).max(200).optional(),
+  file: z.string().trim().min(1).max(4096).optional(),
   url: z.string().trim().min(1).max(4000).optional(),
   in: z.enum(["agent-browser", "my-browser"]).optional(),
   ...exec
 }).strict().superRefine((input, ctx) => {
   if ((input.app === undefined) === (input.url === undefined)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pass app or url, not both." });
+  if (input.file !== undefined && input.app === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "file goes with app (the app that opens it)." });
   if (input.in !== undefined && input.url === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "in only applies to url." });
 });
 
@@ -480,11 +483,11 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
     description: "Opens an app by name, or a url. A url opens in the agent's own browser by default (see then gives exact element refs); in: \"my-browser\" opens it in the person's default browser.",
     riskLevel: "medium",
     schema: openInput,
-    properties: { app: { type: "string" }, url: { type: "string" }, in: { type: "string", enum: ["agent-browser", "my-browser"] } },
+    properties: { app: { type: "string" }, file: { type: "string", description: "With app: absolute path of a file for the app to open (a document for an editor)." }, url: { type: "string" }, in: { type: "string", enum: ["agent-browser", "my-browser"] } },
     summary: "Open an app or page",
     async handler(input, context) {
       const pass = passArgs(input);
-      if (input.app !== undefined) return finish("open", await callGoverned(context, "app.open", { appName: input.app, ...pass }), false);
+      if (input.app !== undefined) return finish("open", await callGoverned(context, "app.open", { appName: input.app, ...(input.file === undefined ? {} : { file: input.file }), ...pass }), false);
       if (input.in === "my-browser") return finish("open", await callGoverned(context, "app.open_url", { url: input.url, ...pass }), false);
       // With no display the agent's browser can only run headless.
       const headless = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;

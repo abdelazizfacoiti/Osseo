@@ -6,6 +6,9 @@ describe("background display apps", () => {
   it("starts a browser as its own instance with the background display's own profile", () => {
     expect(backgroundBrowserArgs("/usr/bin/firefox", "agent-background-90", "/h/.osseo", "/h")).toEqual(["--new-instance", "--profile", "/h/.osseo/browser/profiles/agent-background-90-firefox"]);
     expect(backgroundBrowserArgs("/usr/bin/google-chrome", "agent-background-90", "/h/.osseo", "/h")[0]).toBe("--user-data-dir=/h/.osseo/browser/profiles/agent-background-90-google-chrome");
+    // Editors would reopen the person's files: a fresh standalone instance.
+    expect(backgroundBrowserArgs("/usr/bin/gnome-text-editor", "x", "/h/.osseo", "/h")).toEqual(["--standalone"]);
+    expect(backgroundBrowserArgs("/usr/bin/gedit", "x", "/h/.osseo", "/h")).toEqual(["--standalone"]);
   });
 
   it("keeps a snap browser's profile where the snap may write", () => {

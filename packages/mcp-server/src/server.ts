@@ -273,7 +273,7 @@ const LANE_PROPERTY = {
   type: "integer",
   minimum: 1,
   maximum: MAX_LANES,
-  description: "Background only: which display to work in (1 = this session's own, default). Lanes 2-4 open on first use, each a separate desktop with its own windows, browser and numbers from see. Calls to different lanes run at the same time: send them together to work on several things in parallel."
+  description: "Background only: display 1-4 (default 1). Lanes run in parallel; keep one lane per job."
 } as const;
 /** The listed schema of a lane tool, with `lane` added (the server takes it off before the tool sees the call). */
 function withLane(name: string, schema: unknown): unknown {
@@ -1263,6 +1263,7 @@ function windowsAutomation(base: LinuxAutomation, helper: WindowsHelperProcess, 
       // The person's browser would join its running copy on their own screen; the agent's browser runs hidden.
       openUrl: async (input) => ({ opened: false, url: input.url, launcher: "none", reason: "In background placement web pages open in the agent's own browser: use open with a url." }),
       openApp: async (input) => {
+        if ((input.files ?? []).length > 0) return { opened: false, appId: input.appName, strategy: "cli_or_script", reason: "Opening a file in an app is not available on the Windows background desktop yet: open the app, then its file through the app." };
         const started = hidden.launch(launchCommand(input.appName));
         return started.ok
           ? { opened: true, appId: input.appName, pid: started.pid, strategy: "cli_or_script", reason: "Started on the background desktop." }

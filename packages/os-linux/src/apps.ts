@@ -377,7 +377,7 @@ export function routeLinuxAppStrategy(
 }
 
 export async function openLinuxApp(
-  input: { appName: string },
+  input: { appName: string; files?: string[] },
   policy: RuntimePolicy,
   context: LinuxLookupContext = {},
   /**
@@ -401,7 +401,8 @@ export async function openLinuxApp(
   const commandArgs =
     desktopEntry?.exec === undefined ? [detection.executablePath ?? input.appName] : parseDesktopExec(desktopEntry.exec);
   const command = commandArgs[0];
-  const args = [...commandArgs.slice(1), ...(command === undefined || launch.args === undefined ? [] : launch.args(command))];
+  // Files go last, after the app's own options; the caller has checked them against the path policy.
+  const args = [...commandArgs.slice(1), ...(command === undefined || launch.args === undefined ? [] : launch.args(command)), ...(input.files ?? [])];
 
   if (command === undefined) {
     const result: AppOpenResult = {

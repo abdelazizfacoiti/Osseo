@@ -50,7 +50,7 @@ export interface LinuxAutomation {
   checkDependency(input: { name: string; kind?: DependencyKind }): Promise<DependencyCheckResult>;
   detectApp(input: { appName: string }): Promise<AppDetectionResult>;
   listInstalledApps(input: { query?: string; limit?: number }): Promise<{ apps: InstalledAppSummary[]; truncated: boolean }>;
-  openApp(input: { appName: string }): Promise<AppOpenResult>;
+  openApp(input: { appName: string; files?: string[] }): Promise<AppOpenResult>;
   openUrl?(input: { url: string; browser?: UrlOpenBrowser }): Promise<UrlOpenResult>;
   getAppStrategy(input: { appName: string; taskType?: AppStrategyTaskType }): Promise<AppStrategyResult>;
   runSafeCommand(input: RunSafeCommandInput): Promise<ShellRunResult>;
