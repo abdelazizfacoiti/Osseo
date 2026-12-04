@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { classifyPath, getDefaultPolicy, resolveAllowedWriteRoots } from "../index.js";
+import { classifyPath, getDefaultPolicy, isOsseoControlWindowTitle, resolveAllowedWriteRoots } from "../index.js";
 
 const homeDir = "/home/tester";
 const cwd = "/workspace";
@@ -59,5 +59,13 @@ describe("path policy", () => {
     expect(result.riskLevel).toBe("high");
     expect(result.isAllowedWriteRoot).toBe(false);
     expect(result.matchedRules).toContain("path.write.outside_allowed_roots");
+  });
+
+  it("keeps the control panel's token unreadable and its window out of reach", () => {
+    const osseoDir = "/home/tester/.osseo";
+    expect(classifyPath(`${osseoDir}/run/panel/token.json`, getDefaultPolicy(), { homeDir, cwd, osseoDir, access: "read" }).riskLevel).toBe("blocked");
+    expect(classifyPath(`${osseoDir}/run/activity.json`, getDefaultPolicy(), { homeDir, cwd, osseoDir, access: "read" }).riskLevel).not.toBe("blocked");
+    expect(isOsseoControlWindowTitle("Osseo control panel — Mozilla Firefox")).toBe(true);
+    expect(isOsseoControlWindowTitle("Calculator")).toBe(false);
   });
 });

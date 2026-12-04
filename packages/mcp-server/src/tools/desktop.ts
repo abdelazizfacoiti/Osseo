@@ -3,6 +3,7 @@ import { isAgentBrowserWindow } from "../agent-window.js";
 import { readFile } from "node:fs/promises";
 import {
   evaluateSafety,
+  isOsseoControlWindowTitle,
   normalizePathForPolicy,
   toolFailure,
   toolSuccess,
@@ -568,6 +569,10 @@ async function validateActiveWindow(context: OsseoMcpContext, expected: DesktopW
   const current = await context.linux.getActiveWindow();
   if (!current.supported || current.activeWindow === undefined) {
     return { supported: false, reason: "active_window_unavailable", backend: current.backend };
+  }
+  // The control panel in the person's browser: never typed or clicked into by an agent.
+  if (isOsseoControlWindowTitle(current.activeWindow.title)) {
+    return { supported: true, backend: current.backend, reason: "The active window is the Osseo control panel; agents do not use it.", activeWindow: current.activeWindow, matched: false };
   }
   if (!matchesActiveWindow(expected, current.activeWindow)) {
     return { supported: true, backend: current.backend, reason: "active_window_mismatch", activeWindow: current.activeWindow, matched: false };

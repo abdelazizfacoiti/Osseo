@@ -156,6 +156,8 @@ import {
   toolFailure,
   removeSessionRunState,
   laneSessionId,
+  writeSessionRecord,
+  takeSessionPlacementRequest,
   readAttention,
   requestPause,
   clearPause,
@@ -970,6 +972,47 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     return (await starting).context;
   };
   context.laneInfo = () => [...lanes.values()].map((lane) => ({ lane: lane.n, display: lane.display.display, ...(lane.title === undefined ? {} : { window: lane.title }) })).sort((a, b) => a.lane - b.lane);
+
+  // The control panel lists running sessions from this record and can ask one to move (placement.request): the request
+  // is taken here every 2 s and applied at once when no call is running, else before the next call.
+  const sessionStartedAt = new Date().toISOString();
+  let lastTool: string | undefined;
+  let lastToolAt: string | undefined;
+  let sessionRecordWrites: Promise<void> = Promise.resolve();
+  let sessionRecordAt = 0;
+  let callsInFlight = 0;
+  let panelPlacementNote: string | undefined;
+  let sessionClosed = false;
+  const saveSessionRecord = (force = false): void => {
+    if (sessionClosed || (!force && Date.now() - sessionRecordAt < 3_000)) return;
+    sessionRecordAt = Date.now();
+    const where = context.placementInfo?.();
+    const laneList = context.laneInfo?.().map((lane) => ({ lane: lane.lane, display: lane.display })) ?? [];
+    sessionRecordWrites = sessionRecordWrites.then(() => sessionClosed ? undefined : writeSessionRecord(config.osseoDir, {
+      sessionId,
+      pid: process.pid,
+      ...(clientLabel === undefined ? {} : { client: clientLabel }),
+      placement: where?.placement ?? "foreground",
+      ...(where?.display === undefined ? {} : { display: where.display }),
+      ...(laneList.length === 0 ? {} : { lanes: laneList }),
+      startedAt: sessionStartedAt,
+      updatedAt: new Date().toISOString(),
+      ...(lastTool === undefined || lastToolAt === undefined ? {} : { lastTool, lastAt: lastToolAt })
+    })).catch(() => undefined);
+  };
+  const takePanelRequest = async (): Promise<void> => {
+    if (options.linux !== undefined) return;
+    const asked = await takeSessionPlacementRequest(config.osseoDir, sessionId).catch(() => undefined);
+    if (asked === undefined) return;
+    wantedPlacement = asked;
+    panelPlacementNote = asked === "background"
+      ? "The person moved this session to the background from the Osseo control panel."
+      : "The person moved this session to their screen from the Osseo control panel.";
+    if (callsInFlight === 0) { await syncPlacement().catch(() => undefined); saveSessionRecord(true); }
+  };
+  const panelPoll = options.linux === undefined && process.env.NODE_ENV !== "test" ? setInterval(() => { void takePanelRequest(); }, 2_000) : undefined;
+  (panelPoll as unknown as { unref?: () => void } | undefined)?.unref?.();
+  saveSessionRecord(true);
   const tools = [
     ...createSystemTools(),
     ...createVisionTools(),
@@ -1014,6 +1057,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
 
   server.oninitialized = () => {
     clientLabel = friendlyClientName(server.getClientVersion()?.name);
+    saveSessionRecord(true);
     // A session that started in background wrote its tile before the handshake: name it now.
     const display = backgroundDisplay?.display ?? hiddenDesktop?.name;
     if (display !== undefined) tileWrites = tileWrites.then(() => writeBackgroundRecord(config.osseoDir, sessionId, display, tileDetails())).catch(() => undefined);
@@ -1100,7 +1144,13 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       attentionChime?.stop();
       if (hostAttention !== undefined) await hostAttention.resolveConfirmation();
     }
-    const placementNote = await syncPlacement();
+    callsInFlight += 1;
+    try {
+    await takePanelRequest();
+    const switchNote = await syncPlacement();
+    const placementNote = panelPlacementNote !== undefined && switchNote !== undefined ? `${panelPlacementNote} ${switchNote}` : switchNote;
+    if (switchNote !== undefined) panelPlacementNote = undefined;
+    if (!["status", "agent.status", "task.list", "task.get"].includes(tool.name)) { lastTool = tool.name; lastToolAt = new Date().toISOString(); }
     let callContext = context;
     let laneFailure: ToolResult | undefined;
     if (laneNumber !== undefined) {
@@ -1164,7 +1214,11 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       else writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() }, true);
     }
     if (!quiet) { try { await taskActivity?.observe(tool.name, result); } catch { /* Task card updates are advisory. */ } }
+    saveSessionRecord(switchNote !== undefined || lane !== undefined);
     return toMcpToolResult(result, config.output?.verbosity ?? "lean", resultState);
+    } finally {
+      callsInFlight -= 1;
+    }
   });
 
   let resourceClosePromise: Promise<void> | undefined;
@@ -1176,6 +1230,9 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await approvalOverlay?.close();
       await context.linux.browser?.close().catch(() => undefined);
       await waylandPortal?.close().catch(() => undefined);
+      sessionClosed = true;
+      if (panelPoll !== undefined) clearInterval(panelPoll);
+      await sessionRecordWrites;
       await stopLanes().catch(() => undefined);
       await stopBackground().catch(() => undefined);
       // This agent's own pause or stop ends with it.

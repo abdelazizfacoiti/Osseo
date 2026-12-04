@@ -393,6 +393,14 @@ class ViewerWindow(Gtk.Window):
                 button.get_style_context().add_class("destructive-action")
             row.pack_start(button, True, True, 0)
             self.buttons[key] = button
+        if frames_root:
+            # Every setting, approvals and agents in the person's browser (osseo panel).
+            panel = Gtk.Button(label="Settings")
+            panel.set_can_focus(False)
+            panel.set_focus_on_click(False)
+            panel.set_tooltip_text("Open the Osseo control panel in your browser")
+            panel.connect("clicked", self.on_panel)
+            row.pack_start(panel, False, False, 0)
         box.pack_start(row, False, False, 0)
         self.refresh()
         GLib.timeout_add(REFRESH_MS, self.tick)
@@ -410,6 +418,16 @@ class ViewerWindow(Gtk.Window):
         if self.frames_root is not None and self.tiles and self.ticks % 2 == 0:
             self.area.queue_draw()
         return True
+
+    def on_panel(self, _button):
+        if not pointer_activated() or synthetic_source():
+            return
+        env = dict(os.environ)
+        env["OSSEO_HOME"] = self.agent_home
+        try:
+            subprocess.Popen(self.cli + ["panel"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
 
     def on_take(self, _button):
         if self.zoomed is None or not pointer_activated() or synthetic_source():

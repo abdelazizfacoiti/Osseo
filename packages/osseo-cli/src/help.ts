@@ -4,7 +4,7 @@
  * the runtime directory, so `osseo <anything> --help` is always safe.
  */
 
-export const TOP_USAGE = "osseo version|doctor|setup|start|stop|status|task|confirmations|confirm|deny|agent|attention|workflow|schedule|memory|policy|replay|viewer|tray|portal|journal|failures|host|shortcut|selftest|capabilities|permissions|sessions|overlay|integrations|placement|config|update|uninstall|help";
+export const TOP_USAGE = "osseo panel|version|doctor|setup|start|stop|status|task|confirmations|confirm|deny|agent|attention|workflow|schedule|memory|policy|replay|viewer|tray|portal|journal|failures|host|shortcut|selftest|capabilities|permissions|sessions|overlay|integrations|placement|config|update|uninstall|help";
 
 export const COMMAND_USAGE: Record<string, string> = {
   version: "osseo version",
@@ -37,6 +37,7 @@ export const COMMAND_USAGE: Record<string, string> = {
   sessions: "osseo sessions",
   overlay: "osseo overlay status | hide [--orphans] | check-input",
   integrations: "osseo integrations <client> add|status|remove [--apply] [--allow-tools read|all]. For claude, --allow-tools adds Claude Code allow rules for Osseo tools (read: status, windows, see, wait; all: the whole server) so auto mode does not block them; Osseo still asks before sends, uploads, deletes and payments. remove also removes those rules.",
+  panel: "osseo panel [open] | status | stop. Opens the Osseo control panel in your browser: every connected agent (pause, stop, move between your screen and the background, lanes), approvals waiting for you, all settings, policy rules and recent failures. Local only (127.0.0.1) and locked to your browser; agents cannot open or use it. It closes itself 30 minutes after its last use.",
   placement: "osseo placement [foreground|background]. Shows or sets where new agent sessions start: on your screen (foreground, the default) or on their own hidden display watched in the Osseo agents window (background). A running session keeps its own placement; ask the agent to work in the background or on your screen to move just that session.",
   config: "osseo config show | validate | path. path prints the file Osseo reads (~/.config/osseo/config.json, or ~/.osseo/config.json when that does not exist) and warns when the other file differs.",
   update: "osseo update --archive <file> [--sha256 <hex>] [--apply] | osseo update --rollback [--apply]",

@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -248,4 +248,70 @@ export function evaluateRunStateGate(state: RunStateSnapshot): {
   }
 
   return { allowed: true };
+}
+
+/**
+ * One running session, as the control panel lists it (`run/sessions/<id>/session.json`). Written by the session's
+ * server; removed with the session's run state when it ends. Public fields only: no window titles, no input.
+ */
+export interface SessionRecord {
+  sessionId: string;
+  pid: number;
+  client?: string;
+  placement: "foreground" | "background";
+  display?: string;
+  lanes?: Array<{ lane: number; display: string }>;
+  startedAt: string;
+  updatedAt: string;
+  lastTool?: string;
+  lastAt?: string;
+}
+
+export async function writeSessionRecord(osseoDir: string, record: SessionRecord): Promise<void> {
+  const directory = sessionRunDirectory(osseoDir, record.sessionId);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const target = path.join(directory, "session.json");
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
+  await rename(temporary, target);
+}
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/** Sessions whose server process is still alive, newest first. */
+export async function listSessionRecords(osseoDir: string): Promise<SessionRecord[]> {
+  const root = path.join(osseoDir, "run", "sessions");
+  let names: string[];
+  try { names = await readdir(root); } catch { return []; }
+  const records = await Promise.all(names.map(async (name) => {
+    try {
+      const value = JSON.parse(await readFile(path.join(root, name, "session.json"), "utf8")) as SessionRecord;
+      return typeof value.sessionId === "string" && typeof value.pid === "number" && processAlive(value.pid) ? value : undefined;
+    } catch { return undefined; }
+  }));
+  return records.filter((record): record is SessionRecord => record !== undefined).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** The person asked (from the control panel) to move a running session; it applies at that session's next call. */
+export async function requestSessionPlacement(osseoDir: string, sessionId: string, placement: "foreground" | "background"): Promise<void> {
+  const directory = sessionRunDirectory(osseoDir, sessionId);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const target = path.join(directory, "placement.request");
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify({ placement, at: new Date().toISOString() })}\n`, { encoding: "utf8", mode: 0o600 });
+  await rename(temporary, target);
+}
+
+/** Takes (reads and removes) a pending placement request for a session. */
+export async function takeSessionPlacementRequest(osseoDir: string, sessionId: string): Promise<"foreground" | "background" | undefined> {
+  const target = path.join(sessionRunDirectory(osseoDir, sessionId), "placement.request");
+  let text: string;
+  try { text = await readFile(target, "utf8"); } catch { return undefined; }
+  await rm(target, { force: true });
+  try {
+    const value = JSON.parse(text) as { placement?: unknown };
+    return value.placement === "foreground" || value.placement === "background" ? value.placement : undefined;
+  } catch { return undefined; }
 }

@@ -1,5 +1,5 @@
 import { personScreenRefusal } from "../person-screen.js";
-import { evaluateSafety, classifyAppSensitivity, toolFailure, toolSuccess, type AccessibilityTreeNode, type ToolResult } from "@osseo/core";
+import { evaluateSafety, classifyAppSensitivity, isOsseoControlWindowTitle, toolFailure, toolSuccess, type AccessibilityTreeNode, type ToolResult } from "@osseo/core";
 import type { BrowserElement } from "@osseo/os-linux";
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
@@ -364,6 +364,9 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
           return toolFailure({ tool: "see", riskLevel: "medium", error: { code: "safety_blocked", message: "Security pages are not read." }, observations: ["No action was executed.", "This looks like a login or security page. Use ask (kind login, mfa, or captcha) so the person can finish it."] });
         }
       } else {
+        if (isOsseoControlWindowTitle(window!.title)) {
+          return toolFailure({ tool: "see", riskLevel: "blocked", error: { code: "osseo_control_window", message: "This is the Osseo control panel: agents do not read or use it." }, observations: ["No action was executed.", "The Osseo control panel belongs to the person. Ask them if a setting should change."] });
+        }
         const safety = evaluateSafety(
           { tool: "see", actionType: "inspect", strategy: "gui_control", ...(window!.app.length === 0 ? {} : { appName: window!.app }) },
           context.policy,
