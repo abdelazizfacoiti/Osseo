@@ -7,6 +7,7 @@ import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner
 import { recordNumbered } from "../journal.js";
 import { observeStructure } from "../see-diff.js";
 import { sameBounds } from "../screenshot-registry.js";
+import { viewScope } from "../view-scope.js";
 import { lookupTarget, viewForWindow, type SeenView, type TargetLookup, type ViewTarget } from "../view-registry.js";
 import { browserIsTarget, currentWindowBounds } from "./see.js";
 import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
@@ -66,7 +67,7 @@ async function settle(tool: string, result: ToolResult, context: OsseoMcpContext
     done.data = { ...early, structure: "skipped" };
     return done;
   }
-  const view = basis.view ?? (basis.windowId === undefined ? undefined : viewForWindow(basis.windowId));
+  const view = basis.view ?? (basis.windowId === undefined ? undefined : viewForWindow(basis.windowId, Date.now(), viewScope(context)));
   const seen = await observeStructure(context, view, basis.windowId);
   const data = result.data !== null && typeof result.data === "object" && !Array.isArray(result.data) ? result.data as Record<string, unknown> : {};
   if (seen.structure === "used") {
@@ -92,7 +93,7 @@ function auditCounts(tool: string) {
 }
 
 async function resolve(context: OsseoMcpContext, input: { view?: string | undefined; n: number }): Promise<TargetLookup> {
-  return lookupTarget(input, async (view) => view.windowKey === "browser" ? undefined : currentWindowBounds(context, view.windowKey));
+  return lookupTarget({ ...input, scope: viewScope(context) }, async (view) => view.windowKey === "browser" ? undefined : currentWindowBounds(context, view.windowKey));
 }
 
 function center(target: Extract<ViewTarget, { kind: "screen" }>): { x: number; y: number } {
@@ -123,7 +124,7 @@ async function activeWindowFor(context: OsseoMcpContext): Promise<{ windowId?: s
  */
 async function toScreenPoint(context: OsseoMcpContext, windowId: string | undefined, x: number, y: number, space: "picture" | "screen" | undefined): Promise<{ ok: true; x: number; y: number; note?: string } | { ok: false; message: string }> {
   if (space === "screen" || windowId === undefined) return { ok: true, x, y };
-  const view = viewForWindow(windowId);
+  const view = viewForWindow(windowId, Date.now(), viewScope(context));
   const picture = view?.picture;
   if (view === undefined || picture === undefined) return { ok: true, x, y };
   const now = await currentWindowBounds(context, windowId);

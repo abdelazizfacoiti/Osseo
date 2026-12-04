@@ -41,7 +41,7 @@ describe("recordStep", () => {
 
   it("recordNumbered reads role and name from the view and drops the text", async () => {
     const home = dir();
-    const view = rememberView({ windowKey: "w", source: "accessibility", targets: new Map([[1, { kind: "screen", bounds: { x: 0, y: 0, width: 1, height: 1 }, enabled: true, blocked: false, role: "entry", name: "Email", windowId: "w" }]]) });
+    const view = rememberView({ scope: "s1", windowKey: "w", source: "accessibility", targets: new Map([[1, { kind: "screen", bounds: { x: 0, y: 0, width: 1, height: 1 }, enabled: true, blocked: false, role: "entry", name: "Email", windowId: "w" }]]) });
     await recordNumbered(ctx(home), "type", { n: 1, view: view.id, text: "hunter2-secret-value" }, { ok: true });
     await recordNumbered(ctx(home), "type", { n: 1, view: view.id, text: "x", dryRun: true }, { ok: true });
     await recordNumbered(ctx(home), "click", { n: 1, view: view.id }, { ok: false });
@@ -103,7 +103,7 @@ describe("numbered actions", () => {
     const home = dir();
     const blocker = path.join(home, "file");
     writeFileSync(blocker, "x");
-    const view = rememberView({ windowKey: "browser", source: "dom", targets: new Map([[1, { kind: "dom", ref: "s1-e2", role: "button", name: "Go", enabled: true, blocked: false }]]) });
+    const view = rememberView({ scope: "s1", windowKey: "browser", source: "dom", targets: new Map([[1, { kind: "dom", ref: "s1-e2", role: "button", name: "Go", enabled: true, blocked: false }]]) });
     const tool = createNumberedTools().find((t) => t.name === "click")! as unknown as { handler(i: unknown, c: unknown): Promise<any> };
     const context = { sessionId: "s1", config: { osseoDir: path.join(blocker, "sub") }, linux: { getActiveWindow: async () => ({}), listWindows: async () => ({ windows: [] }), browser: undefined } };
     const result = await tool.handler({ n: 1, view: view.id }, context);

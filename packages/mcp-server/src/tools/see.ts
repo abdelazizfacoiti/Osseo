@@ -8,6 +8,7 @@ import { callGoverned } from "../nested.js";
 import { isAgentBrowserWindow } from "../agent-window.js";
 import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
 import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner.js";
+import { viewScope } from "../view-scope.js";
 import { rememberView, setPicture, type Box, type SeenView, type ViewTarget } from "../view-registry.js";
 import { drawMarks, MAX_MARKS, type PictureMark } from "./see-marks.js";
 import { findScreenTextMatches } from "./vision.js";
@@ -439,6 +440,7 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
       const truncated = total > elements.length;
       const windowKey = useDom ? "browser" : window!.id;
       const view: SeenView = rememberView({
+        scope: viewScope(context),
         windowKey,
         ...(window?.bounds === undefined || useDom ? {} : { windowBounds: window.bounds }),
         source,
