@@ -57,7 +57,23 @@ export async function readRunState(osseoDir: string, sessionId?: string): Promis
     sessionId === undefined ? Promise.resolve(undefined) : readSessionRunState(osseoDir, sessionId)
   ]);
   if (own === undefined) return { stop, takeover, pause };
-  return { stop: stop.requested ? stop : own.stop, takeover, pause: pause.requested ? pause : own.pause };
+  // A lane (one more display of the same session) also halts when its session is paused or stopped.
+  const parent = sessionId === undefined ? undefined : laneParent(sessionId);
+  const theirs = parent === undefined ? undefined : await readSessionRunState(osseoDir, parent);
+  const sessionStop = theirs?.stop.requested === true ? theirs.stop : own.stop;
+  const sessionPause = theirs?.pause.requested === true ? theirs.pause : own.pause;
+  return { stop: stop.requested ? stop : sessionStop, takeover, pause: pause.requested ? pause : sessionPause };
+}
+
+/** Lanes are extra background displays of one session; their id is `<session>.lane<n>`. */
+export function laneSessionId(sessionId: string, lane: number): string {
+  return `${sessionId}.lane${lane}`;
+}
+
+/** The session a lane belongs to, or undefined for a plain session id. */
+export function laneParent(sessionId: string): string | undefined {
+  const match = /^(.+)\.lane(\d+)$/.exec(sessionId);
+  return match?.[1];
 }
 
 export type SessionFlagName = "stop" | "pause";

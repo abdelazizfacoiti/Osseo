@@ -87,6 +87,12 @@ no structure; use the picture and `click { x, y }` as a last resort: x and y are
     the app or site again. If a site needs a login, `ask` the person to press Take control on your tile
     and log in; the login is kept for later background sessions. `status { placement: "foreground" }`
     comes back. `status` always says where you are.
+12. **Several things at once (background).** Independent jobs (a web search, an app, a document) can
+    run in parallel lanes: pass `lane: 2`, `3` or `4` on `open`, `see`, `click`, `type`, `key`,
+    `scroll`, `drag`, `wait`, `windows` and `steps`, and send the calls for different lanes in the
+    same turn. Each lane is its own display with its own windows, browser and numbers from `see`
+    (always pass the same `lane` to the calls that use those numbers). Lane 1 (or no `lane`) is the
+    session's own display. Lanes close when the session leaves background or ends.
 
 ## Other tools
 

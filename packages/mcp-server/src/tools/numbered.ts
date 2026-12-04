@@ -92,6 +92,22 @@ function auditCounts(tool: string) {
   };
 }
 
+/**
+ * A background display has no window manager, so a page opened while another app has the keyboard stayed behind it
+ * and the next see read that app. Give the agent's browser window the keyboard (best effort).
+ */
+async function raiseAgentBrowser(context: OsseoMcpContext, opened: ToolResult): Promise<void> {
+  try {
+    const title = (opened.data as { title?: unknown } | null)?.title;
+    const listed = await context.linux.listWindows({ includeTitles: true, limit: 100 });
+    const browsers = listed.windows.filter((window) => /chrome|chromium/i.test(window.appName ?? "") && (window.bounds?.width ?? 0) > 50);
+    const match = (typeof title === "string" && title !== "" ? browsers.find((window) => window.title?.startsWith(title)) : undefined) ?? browsers[0];
+    const active = (await context.linux.getActiveWindow().catch(() => undefined))?.activeWindow;
+    if (match?.windowId === undefined || active?.windowId === match.windowId) return;
+    await context.linux.focusWindow({ windowId: match.windowId });
+  } catch { /* The page is open either way; see names the window it reads. */ }
+}
+
 async function resolve(context: OsseoMcpContext, input: { view?: string | undefined; n: number }): Promise<TargetLookup> {
   return lookupTarget({ ...input, scope: viewScope(context) }, async (view) => view.windowKey === "browser" ? undefined : currentWindowBounds(context, view.windowKey));
 }
@@ -472,7 +488,9 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       if (input.in === "my-browser") return finish("open", await callGoverned(context, "app.open_url", { url: input.url, ...pass }), false);
       // With no display the agent's browser can only run headless.
       const headless = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-      return finish("open", await callGoverned(context, "browser.open", { url: input.url, ...(headless ? { headless: true } : {}), ...pass }), false);
+      const opened = await callGoverned(context, "browser.open", { url: input.url, ...(headless ? { headless: true } : {}), ...pass });
+      if (opened.ok && opened.preview !== true && context.placementInfo?.().placement === "background") await raiseAgentBrowser(context, opened);
+      return finish("open", opened, false);
     }
   });
 
@@ -580,10 +598,13 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       const switched = input.placement === undefined || context.setPlacement === undefined ? undefined : await context.setPlacement(input.placement);
       const status = await finish("status", await callGoverned(context, "agent.status", {}), false);
       const where = context.placementInfo?.();
+      const lanes = context.laneInfo?.() ?? [];
       const result: ToolResult = where === undefined || !status.ok ? status : {
         ...status,
-        data: { ...(status.data as object), placement: where.placement, ...(where.display === undefined ? {} : { display: where.display }) },
-        observations: [...(switched === undefined ? [] : [switched]), ...status.observations, where.placement === "background" ? "This session works in the background: windows on the person's screen are out of reach." : "This session works on the person's screen."]
+        data: { ...(status.data as object), placement: where.placement, ...(where.display === undefined ? {} : { display: where.display }), ...(lanes.length === 0 ? {} : { lanes }) },
+        observations: [...(switched === undefined ? [] : [switched]), ...status.observations, where.placement === "background"
+          ? "This session works in the background: windows on the person's screen are out of reach. For independent jobs at the same time (a search, an app, a document), give each its own lane (lane: 2, 3, 4 on see, open, click, type, key...) and send those calls together: lanes run in parallel."
+          : "This session works on the person's screen."]
       };
       const blocked = await desktopBlocked(context);
       if (blocked === undefined || !result.ok) return result;

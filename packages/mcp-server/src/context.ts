@@ -195,6 +195,14 @@ export interface OsseoMcpContext {
   /** This session's placement: switch it (the result is a note for the agent) and report it with the display. */
   setPlacement?: (placement: "background" | "foreground") => Promise<string | undefined>;
   placementInfo?: () => { placement: "background" | "foreground"; display?: string };
+  /**
+   * Lanes: more background displays for this session, so one agent drives several apps at the same time. Lane 1 is
+   * the session's own placement; lanes 2..4 start on first use (background only, Linux). Each lane has its own
+   * display, browser profile, views and execution queue, so calls to different lanes run in parallel.
+   */
+  laneContext?: (lane: number) => Promise<OsseoMcpContext>;
+  /** The lanes running now, with their displays (status reports them). */
+  laneInfo?: () => Array<{ lane: number; display: string; window?: string }>;
   /** Background placement on Linux: the windows on the person's own screen (out of reach; listed so the agent can say so). */
   personScreenWindows?: () => Promise<Array<{ windowId: string; title?: string; appName?: string }>>;
   sessionId: string;

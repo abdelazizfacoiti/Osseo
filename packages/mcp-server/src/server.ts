@@ -153,7 +153,9 @@ import {
   setUserBlockedApps,
   summarizeForLog,
   readRunState,
+  toolFailure,
   removeSessionRunState,
+  laneSessionId,
   readAttention,
   requestPause,
   clearPause,
@@ -261,13 +263,29 @@ import { TaskActivityOverlay } from "./task-overlay.js";
 import { shouldShowActionCard, shouldShowActivityCard } from "./activity.js";
 
 const SERVER_VERSION = OSSEO_VERSION;
+/** Most lanes (background displays) one session may drive at once. */
+const MAX_LANES = 4;
+/** The tools that take `lane`: everything that looks at or acts in one display. */
+const LANE_TOOLS = new Set(["see", "click", "type", "key", "scroll", "drag", "open", "windows", "wait", "steps"]);
+const LANE_PROPERTY = {
+  type: "integer",
+  minimum: 1,
+  maximum: MAX_LANES,
+  description: "Background only: which display to work in (1 = this session's own, default). Lanes 2-4 open on first use, each a separate desktop with its own windows, browser and numbers from see. Calls to different lanes run at the same time: send them together to work on several things in parallel."
+} as const;
+/** The listed schema of a lane tool, with `lane` added (the server takes it off before the tool sees the call). */
+function withLane(name: string, schema: unknown): unknown {
+  if (!LANE_TOOLS.has(name) || schema === null || typeof schema !== "object") return schema;
+  const object = schema as { properties?: Record<string, unknown> };
+  return { ...object, properties: { ...(object.properties ?? {}), lane: LANE_PROPERTY } };
+}
 const ACTION_PAUSE_REASON = ACTION_CARD_PAUSE_PREFIX;
 
 const SERVER_INSTRUCTIONS =
   "Osseo is a universal local automation host. It provides desktop automation, file operations, shell commands, vision/OCR, and window management. Use GUI click/type as fallback when policy allows. Routine local actions execute directly. Consequential actions such as external sends/uploads, deletes, private-data reads, and financial effects require an exact dry-run preview and single-use confirmation token. Stop, takeover, and pause flags halt new state-changing calls. For fast decisions, inspect once, act, then verify; avoid repeating unchanged discovery.";
 
 const DESKTOP_INSTRUCTIONS =
-  "Osseo gives an agent a permissioned body on a real computer. Loop: see (numbered list of what is on screen), act by number with click, type, key, scroll or drag, then see again. For web tasks open a url in the agent's own browser. Use guide.show for sensitive apps and ask for logins. Sends, uploads, deletes and payments return confirmation_required: repeat the same call with the confirmationToken after the person approves. Stop, takeover and pause flags halt actions. Work happens on the person's screen unless they ask for background work: then call status { placement: \"background\" } for this session only.";
+  "Osseo gives an agent a permissioned body on a real computer. Loop: see (numbered list of what is on screen), act by number with click, type, key, scroll or drag, then see again. For web tasks open a url in the agent's own browser. Use guide.show for sensitive apps and ask for logins. Sends, uploads, deletes and payments return confirmation_required: repeat the same call with the confirmationToken after the person approves. Stop, takeover and pause flags halt actions. Work happens on the person's screen unless they ask for background work: then call status { placement: \"background\" } for this session only. In background, independent jobs can run at the same time: give each a lane (lane: 2, 3 or 4 on open, see, click, type, key...) and send those calls together.";
 
 let lastApprovalSignalAt = 0;
 let lastOverlaySignalAt = 0;
@@ -483,6 +501,8 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     if (profileSlot !== undefined) { try { releaseProfileSlot(config.osseoDir, sessionId, profileSlot); } catch { /* A leftover lock frees itself when this process ends. */ } }
     profileSlot = undefined;
   };
+  const backgroundDockShare = (): number => (config.overlay?.layout ?? "dock") === "dock" && (config.overlay?.dockReserveSpace ?? true)
+    ? (config.overlay?.dockWidthPercent ?? 18) / 100 : 0;
   const startBackground = async (): Promise<void> => {
     if (options.linux !== undefined) return;
     profileSlot = claimProfileSlot(config.osseoDir, sessionId);
@@ -500,9 +520,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     }
     // Leave room for the side dock (another session's, or the renderer a guide starts, which reserves it even with
     // cards off), so the desktop still fits when the person brings it up.
-    const dockShare = (config.overlay?.layout ?? "dock") === "dock" && (config.overlay?.dockReserveSpace ?? true)
-      ? (config.overlay?.dockWidthPercent ?? 18) / 100 : 0;
-    const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible", reserveWidthFraction: dockShare });
+    const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible", reserveWidthFraction: backgroundDockShare() });
     if (!started.ok) releaseSlot();
     if (!started.ok) throw new Error(`background_display_unavailable: ${started.reason}`);
     backgroundDisplay = started;
@@ -687,7 +705,13 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     ? new PortalSession()
     : undefined;
   /** The desktop for the current placement. Rebuilt when the placement changes (syncPlacement). */
-  const makeLinux = (): LinuxAutomation => {
+  /** The placement a desktop is built for: the session's own (main) or a lane's (one more background display). */
+  interface PlacementState { backgroundDisplay: typeof backgroundDisplay; hiddenDesktop: HiddenDesktop | undefined; desktopContext: typeof desktopContext; profile: () => string }
+  const mainPlacement = (): PlacementState => ({ backgroundDisplay, hiddenDesktop, desktopContext, profile: backgroundProfile });
+  const makeLinux = (): LinuxAutomation => makeLinuxFor(mainPlacement());
+  const makeLinuxFor = (bg: PlacementState): LinuxAutomation => {
+    const { backgroundDisplay, hiddenDesktop, desktopContext } = bg;
+    const backgroundProfile = bg.profile;
     if (options.linux !== undefined) return options.linux;
     const baseLinux: LinuxAutomation = {
       ...(platformReport.os !== "linux" && platformReport.os !== "windows" ? { unsupportedPlatform: platformReport.guidance[0] ?? "This operating system has no desktop adapter." } : {}),
@@ -826,6 +850,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
           return `The background display could not start (${error instanceof Error ? error.message : String(error)}); this session stays on the person's screen.`;
         }
       } else {
+        await stopLanes();
         await stopBackground();
       }
       context.linux = makeLinux();
@@ -852,6 +877,99 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     const display = backgroundDisplay?.display ?? hiddenDesktop?.name;
     return display === undefined ? { placement: currentPlacement() } : { placement: currentPlacement(), display };
   };
+
+  // Lanes: more background displays for this session (see OsseoMcpContext.laneContext). Each lane is a full desktop
+  // of its own (display, private bus, browser profile slot, views, execution queue) and a tile in the viewer.
+  interface Lane {
+    n: number;
+    id: string;
+    display: NonNullable<typeof backgroundDisplay>;
+    desktopContext: { osseoDir: string; env?: NodeJS.ProcessEnv };
+    slot: number | undefined;
+    context: OsseoMcpContext;
+    since: string;
+    title?: string;
+    writes: Promise<void>;
+  }
+  const lanes = new Map<number, Lane>();
+  const laneStarts = new Map<number, Promise<Lane>>();
+  const laneProfile = (slot: number | undefined, display: string): string => slot !== undefined ? `background-${slot}` : `agent-background-${display.replace(/[^A-Za-z0-9-]/g, "")}`;
+  const laneTile = (lane: Lane, activity?: TileDetails["activity"]): TileDetails => ({
+    ...(activity === undefined ? {} : { activity }),
+    ...(lane.display.hostWindowPid === undefined ? {} : { hostWindowPid: lane.display.hostWindowPid }),
+    ...(lane.slot === undefined ? {} : { agent: lane.slot }),
+    client: `${clientLabel ?? "Agent"} · lane ${lane.n}`,
+    ...(lane.title === undefined ? {} : { windowTitle: lane.title }),
+    since: lane.since
+  });
+  const writeLaneTile = (lane: Lane, activity?: TileDetails["activity"], readTitle = false): void => {
+    lane.writes = lane.writes.then(async () => {
+      if (lanes.get(lane.n) !== lane) return;
+      if (readTitle) {
+        const active = await Promise.race([lane.context.linux.getActiveWindow().catch(() => undefined), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 400))]);
+        const title = active?.activeWindow?.title?.trim();
+        if (title !== undefined && title !== "") lane.title = title.slice(0, 120);
+      }
+      await writeBackgroundRecord(config.osseoDir, lane.id, lane.display.display, laneTile(lane, activity));
+    }).catch(() => undefined);
+  };
+  const stopLane = async (lane: Lane): Promise<void> => {
+    lanes.delete(lane.n);
+    await closeBrowserSession(config.osseoDir, laneProfile(lane.slot, lane.display.display)).catch(() => undefined);
+    closePythonWorkersFor(lane.display.display);
+    await lane.display.stop().catch(() => undefined);
+    await lane.writes;
+    await writeBackgroundRecord(config.osseoDir, lane.id, undefined).catch(() => undefined);
+    if (lane.slot !== undefined) { try { releaseProfileSlot(config.osseoDir, lane.id, lane.slot); } catch { /* Freed when this process ends. */ } }
+    await removeSessionRunState(config.osseoDir, lane.id).catch(() => undefined);
+  };
+  const stopLanes = async (): Promise<void> => {
+    await Promise.all([...laneStarts.values()].map((start) => start.catch(() => undefined)));
+    await Promise.all([...lanes.values()].map((lane) => stopLane(lane)));
+  };
+  const startLane = async (n: number): Promise<Lane> => {
+    const id = laneSessionId(sessionId, n);
+    const slot = claimProfileSlot(config.osseoDir, id);
+    const started = await startBackgroundDisplay({ hidden: executionNow.backgroundWindow !== "visible", reserveWidthFraction: backgroundDockShare() });
+    if (!started.ok) {
+      if (slot !== undefined) { try { releaseProfileSlot(config.osseoDir, id, slot); } catch { /* Freed when this process ends. */ } }
+      throw new Error(`background_display_unavailable: ${started.reason}`);
+    }
+    const laneDesktop: { osseoDir: string; env?: NodeJS.ProcessEnv } = { osseoDir: config.osseoDir, env: started.env };
+    const linuxForLane = makeLinuxFor({ backgroundDisplay: started, hiddenDesktop: undefined, desktopContext: laneDesktop, profile: () => laneProfile(slot, started.display) });
+    // A full copy of the session's context (own properties, getters kept), with the lane's id and desktop. Calls in
+    // the lane queue behind each other, not behind the session's other lanes (the queue is keyed by this object).
+    const derived = Object.defineProperties({}, Object.getOwnPropertyDescriptors(context)) as OsseoMcpContext;
+    derived.sessionId = id;
+    derived.linux = linuxForLane;
+    derived.placementInfo = () => ({ placement: "background", display: started.display });
+    delete derived.laneContext;
+    const lane: Lane = { n, id, display: started, desktopContext: laneDesktop, slot, context: derived, since: new Date().toISOString(), writes: Promise.resolve() };
+    lanes.set(n, lane);
+    await pruneDeadBackgroundRecords(config.osseoDir, { sessionId: id, display: started.display }).catch(() => undefined);
+    writeLaneTile(lane);
+    if (executionNow.backgroundViewer !== false) openAgentsViewer();
+    return lane;
+  };
+  context.laneContext = async (n: number): Promise<OsseoMcpContext> => {
+    if (n === 1) return context;
+    if (!Number.isInteger(n) || n < 2 || n > MAX_LANES) throw new Error(`lane_invalid: lanes are numbered 1 to ${MAX_LANES}.`);
+    if (options.linux !== undefined || process.platform !== "linux") throw new Error("lanes_unsupported: lanes run on Linux only for now; use lane 1.");
+    if (currentPlacement() !== "background") throw new Error("lanes_need_background: lanes are extra background displays. Call status { placement: \"background\" } first (only when the person asked for background work), or leave lane out.");
+    const existing = lanes.get(n);
+    if (existing !== undefined) {
+      if (existing.display.alive()) return existing.context;
+      await stopLane(existing);
+    }
+    let starting = laneStarts.get(n);
+    if (starting === undefined) {
+      starting = startLane(n);
+      laneStarts.set(n, starting);
+      void starting.finally(() => laneStarts.delete(n)).catch(() => undefined);
+    }
+    return (await starting).context;
+  };
+  context.laneInfo = () => [...lanes.values()].map((lane) => ({ lane: lane.n, display: lane.display.display, ...(lane.title === undefined ? {} : { window: lane.title }) })).sort((a, b) => a.lane - b.lane);
   const tools = [
     ...createSystemTools(),
     ...createVisionTools(),
@@ -921,7 +1039,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     tools: listedTools(loadedTools, toolProfile).map((tool) => ({
       name: tool.name,
       description: tool.description,
-      inputSchema: tool.mcpInputSchema
+      inputSchema: withLane(tool.name, tool.mcpInputSchema)
     }))
   }));
 
@@ -964,14 +1082,18 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       return toMcpToolResult(result, config.output?.verbosity ?? "lean", resultState);
     }
 
-    const rawInput = request.params.arguments ?? {};
+    const requested = (request.params.arguments ?? {}) as Record<string, unknown>;
+    // `lane` picks the display; the tool itself never sees it.
+    const { lane: laneArgument, ...withoutLane } = requested;
+    const rawInput: Record<string, unknown> = LANE_TOOLS.has(tool.name) ? withoutLane : requested;
+    const laneNumber = LANE_TOOLS.has(tool.name) && laneArgument !== undefined && laneArgument !== 1 ? laneArgument : undefined;
     const quiet = cardsQuiet();
     const showActionCard = !quiet && shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode);
     const trackActivity = !quiet && shouldShowActivityCard(tool.name, activityMode);
     // Every call but the bookkeeping ones names what the agent does under its tile in the viewer.
     const tileLabel = quiet && !["status", "task.list", "task.get", "agent.status"].includes(tool.name) ? tileActionLabel(tool.name, rawInput, activitySummary(tool, rawInput)) : undefined;
     const tileDisplay = (): string | undefined => backgroundDisplay?.display ?? hiddenDesktop?.name;
-    if (tileLabel !== undefined) writeTile(tileDisplay(), { label: tileLabel, outcome: "running", at: new Date().toISOString() });
+    if (tileLabel !== undefined && laneNumber === undefined) writeTile(tileDisplay(), { label: tileLabel, outcome: "running", at: new Date().toISOString() });
     if (showActionCard) recordActivity(config.osseoDir, sessionId, activityMode, tool.name, "started", actionOverlay);
     if (trackActivity) void taskActivity?.noteActivity({ toolName: tool.name, summary: activitySummary(tool, rawInput) });
     if (typeof (rawInput as Record<string, unknown>).confirmationToken === "string") {
@@ -979,7 +1101,22 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       if (hostAttention !== undefined) await hostAttention.resolveConfirmation();
     }
     const placementNote = await syncPlacement();
-    const result = await runTool(tool, rawInput, context);
+    let callContext = context;
+    let laneFailure: ToolResult | undefined;
+    if (laneNumber !== undefined) {
+      try {
+        if (typeof laneNumber !== "number") throw new Error("lane_invalid: lane is a number from 1 to 4.");
+        callContext = await context.laneContext!(laneNumber);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const code = /^([a-z_]+):/.exec(message)?.[1] ?? "lane_unavailable";
+        laneFailure = toolFailure({ tool: tool.name, riskLevel: "observe", error: { code, message: message.replace(/^[a-z_]+:\s*/, "") }, observations: [message.replace(/^[a-z_]+:\s*/, "")] });
+      }
+    }
+    const lane = laneNumber === undefined || laneFailure !== undefined ? undefined : lanes.get(laneNumber as number);
+    if (lane !== undefined && tileLabel !== undefined) writeLaneTile(lane, { label: tileLabel, outcome: "running", at: new Date().toISOString() });
+    const result = laneFailure ?? await runTool(tool, rawInput, callContext);
+    if (lane !== undefined) result.observations = [`Lane ${lane.n} (${lane.display.display}).`, ...result.observations];
     if (placementNote !== undefined) result.observations = [placementNote, ...result.observations];
     // Hidden tools stay callable. Name the tool to use instead, once.
     if (toolProfile === "desktop" && !isDefaultTool(tool.name)) result.observations = [...result.observations, hiddenToolHint(tool.name)];
@@ -1019,11 +1156,12 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
         outcome: result.ok ? "done" : "failed"
       });
     }
-    if (tileLabel !== undefined && tileDisplay() !== undefined) {
+    if (tileLabel !== undefined && (lane !== undefined || (laneNumber === undefined && tileDisplay() !== undefined))) {
       // Refused by a pause, stop or takeover: held, not failed (the card says so instead of showing an error).
       const held = ["pause_requested", "emergency_stop_requested", "human_takeover_active"].includes(result.error?.code ?? "");
       const outcome = result.error?.code === "confirmation_required" ? "waiting" : result.ok ? "done" : held ? "held" : "failed";
-      writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() }, true);
+      if (lane !== undefined) writeLaneTile(lane, { label: tileLabel, outcome, at: new Date().toISOString() }, true);
+      else writeTile(tileDisplay(), { label: tileLabel, outcome, at: new Date().toISOString() }, true);
     }
     if (!quiet) { try { await taskActivity?.observe(tool.name, result); } catch { /* Task card updates are advisory. */ } }
     return toMcpToolResult(result, config.output?.verbosity ?? "lean", resultState);
@@ -1038,6 +1176,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
       await approvalOverlay?.close();
       await context.linux.browser?.close().catch(() => undefined);
       await waylandPortal?.close().catch(() => undefined);
+      await stopLanes().catch(() => undefined);
       await stopBackground().catch(() => undefined);
       // This agent's own pause or stop ends with it.
       await removeSessionRunState(config.osseoDir, sessionId).catch(() => undefined);
