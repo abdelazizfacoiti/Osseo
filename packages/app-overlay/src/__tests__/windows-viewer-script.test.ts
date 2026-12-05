@@ -9,7 +9,10 @@ describe("windows viewer script", () => {
   });
 
   it("runs only fixed commands, compiles nothing, and reads the frame without locking it", () => {
-    expect(WINDOWS_VIEWER_SCRIPT).toContain("$script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; stop = 'agent stop' }");
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("$script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; stop = 'agent stop'; settings = 'panel' }");
+    // One agent's own flags when its session is known; the id is checked before it goes on a command line.
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("$script:AgentActions = @{ pause = 'agent pause --session '; resume = 'agent resume --session '; stop = 'agent stop --session ' }");
+    expect(WINDOWS_VIEWER_SCRIPT).toContain("$id -match '^[A-Za-z0-9._:-]{1,120}$'");
     expect(WINDOWS_VIEWER_SCRIPT).toContain("ReadAllBytes($script:Frame)");
     expect(WINDOWS_VIEWER_SCRIPT).not.toMatch(/Add-Type\s+-(TypeDefinition|MemberDefinition)|Invoke-Expression/i);
     expect(WINDOWS_VIEWER_SCRIPT).not.toContain("`");

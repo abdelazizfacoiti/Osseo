@@ -29,7 +29,7 @@ $script:ItemPress = @{ Down = $false; Up = $false }
 $script:State = ''
 
 # Menu key to the fixed CLI arguments. Nothing here comes from input.
-$script:Actions = @{ stop = 'agent stop'; pause = 'agent pause'; resume = 'agent resume --pause' }
+$script:Actions = @{ stop = 'agent stop'; pause = 'agent pause'; resume = 'agent resume --pause'; viewer = 'viewer start'; panel = 'panel' }
 
 function Get-TrayState {
   if (Test-Path -LiteralPath (Join-Path $script:Run 'stop.requested')) { return 'stopped' }
@@ -101,6 +101,9 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 Add-TrayItem $menu 'Stop' 'stop'
 Add-TrayItem $menu 'Pause' 'pause'
 Add-TrayItem $menu 'Resume' 'resume'
+[void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+Add-TrayItem $menu 'Open viewer' 'viewer'
+Add-TrayItem $menu 'Open control panel' 'panel'
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $quit = New-Object System.Windows.Forms.ToolStripMenuItem('Quit tray')
 $quit.Add_Click({

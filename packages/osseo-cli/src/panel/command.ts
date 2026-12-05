@@ -124,5 +124,5 @@ export async function panelCommand(args: string[], paths: PanelPaths & { cliEntr
   const opened = (deps.openBrowser ?? defaultOpenBrowser)(`http://127.0.0.1:${record.port}/?t=${record.token}`);
   return opened
     ? { ok: true, command: "panel", data: `Opened the Osseo control panel in your browser (http://127.0.0.1:${record.port}/). It closes itself 30 minutes after its last use; osseo panel opens it again.` }
-    : { ok: false, command: "panel", error: "browser_not_opened: no default browser could be started (xdg-open)" };
+    : { ok: false, command: "panel", error: `browser_not_opened: no default browser could be started (${process.platform === "win32" ? "rundll32 url.dll" : process.platform === "darwin" ? "open" : "xdg-open"})` };
 }

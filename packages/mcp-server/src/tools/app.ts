@@ -10,7 +10,7 @@ import { safetyContext } from "../context.js";
 const openAppInput = z.object({
   appName: z.string().trim().min(1).max(200),
   /** A file for the app to open (absolute or ~/ path). Checked like a file read; control-plane files are refused. */
-  file: z.string().trim().min(1).max(4096).refine((value) => value.startsWith("/") || value.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(value), "file must be an absolute path").optional()
+  file: z.string().trim().min(1).max(4096).refine((value) => value.startsWith("/") || /^~[\\/]/.test(value) || /^[A-Za-z]:[\\/]/.test(value), "file must be an absolute path").optional()
 }).strict();
 
 const openUrlInput = z.object({

@@ -31,13 +31,44 @@ $script:GuideFile = Join-Path (Split-Path -Parent $script:Frame) 'guide.json'
 $script:GuideTime = [DateTime]::MinValue
 $script:Guide = $null
 $script:Placed = $null
-$script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; stop = 'agent stop' }
+$script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; stop = 'agent stop'; settings = 'panel' }
+# With the agent's session known, Pause, Resume and Stop act on that agent only, as on Linux.
+$script:AgentActions = @{ pause = 'agent pause --session '; resume = 'agent resume --session '; stop = 'agent stop --session ' }
+$script:Desktop = [string]$env:OSSEO_VIEWER_DESKTOP
+$script:Session = $null
+
+# The session whose record (run/background-displays/<session>.json) names this viewer's hidden desktop.
+function Find-ViewerSession {
+  $folder = Join-Path $script:Run 'background-displays'
+  if (-not (Test-Path -LiteralPath $folder)) { return $null }
+  foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction SilentlyContinue) {
+    try { $record = [System.IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+    $id = [string]$record.sessionId
+    if ([string]$record.display -ceq $script:Desktop -and $id -match '^[A-Za-z0-9._:-]{1,120}$') { return $id }
+  }
+  return $null
+}
+
+# A flag set for everyone, for this agent, or for the session a lane belongs to.
+function Test-ViewerFlag([string]$name) {
+  if (Test-Path -LiteralPath (Join-Path $script:Run $name)) { return $true }
+  if ($null -eq $script:Session) { return $false }
+  $ids = @($script:Session)
+  if ($script:Session -match '^(.+)\.lane[0-9]+$') { $ids += $Matches[1] }
+  foreach ($id in $ids) {
+    $folder = Join-Path (Join-Path $script:Run 'sessions') ($id -replace '[^A-Za-z0-9._-]', '_')
+    if (Test-Path -LiteralPath (Join-Path $folder $name)) { return $true }
+  }
+  return $false
+}
 
 function Invoke-ViewerAction([string]$key) {
   if (-not $script:Actions.ContainsKey($key)) { return }
+  $arguments = $script:Actions[$key]
+  if ($null -ne $script:Session -and $script:AgentActions.ContainsKey($key)) { $arguments = $script:AgentActions[$key] + $script:Session }
   $info = New-Object System.Diagnostics.ProcessStartInfo
   $info.FileName = $script:Node
-  $info.Arguments = '"' + $script:Entry + '" ' + $script:Actions[$key]
+  $info.Arguments = '"' + $script:Entry + '" ' + $arguments
   $info.UseShellExecute = $false
   $info.CreateNoWindow = $true
   $info.EnvironmentVariables['OSSEO_HOME'] = $script:Home_
@@ -45,8 +76,9 @@ function Invoke-ViewerAction([string]$key) {
 }
 
 function Get-ViewerStatus {
-  if (Test-Path -LiteralPath (Join-Path $script:Run 'stop.requested')) { return 'Stopped' }
-  if (Test-Path -LiteralPath (Join-Path $script:Run 'pause.requested')) { return 'Paused' }
+  if ($null -eq $script:Session) { $script:Session = Find-ViewerSession }
+  if (Test-ViewerFlag 'stop.requested') { return 'Stopped' }
+  if (Test-ViewerFlag 'pause.requested') { return 'Paused' }
   if (-not (Test-Path -LiteralPath $script:Frame)) { return 'Waiting for the agent' }
   return 'Running'
 }
@@ -191,6 +223,7 @@ $bar.Padding = New-Object System.Windows.Forms.Padding(6)
 Add-ViewerButton $bar 'Pause' 'pause'
 Add-ViewerButton $bar 'Resume' 'resume'
 Add-ViewerButton $bar 'Stop' 'stop'
+Add-ViewerButton $bar 'Settings' 'settings'
 $script:Status = New-Object System.Windows.Forms.Label
 $script:Status.AutoSize = $true
 $script:Status.Padding = New-Object System.Windows.Forms.Padding(10, 6, 0, 0)
