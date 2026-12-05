@@ -49,7 +49,7 @@ const orangePixels = () => {
 
 const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-bg-"));
 const config = path.join(home, "config.json");
-writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, overlay: { mode: "off" }, approvals: { chat: false } }));
+writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background", backgroundViewer: false }, overlay: { mode: "off" }, approvals: { chat: false } }));
 const page = path.join(home, "form.html");
 writeFileSync(page, `<!doctype html><title>Osseo Background Form</title><label>Name <input id="name"></label><button onclick="document.title='Saved '+document.getElementById('name').value">Save name</button>`);
 const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
