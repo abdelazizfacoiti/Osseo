@@ -36,6 +36,10 @@ $script:Actions = @{ pause = 'agent pause'; resume = 'agent resume --pause'; sto
 $script:AgentActions = @{ pause = 'agent pause --session '; resume = 'agent resume --session '; stop = 'agent stop --session ' }
 $script:Desktop = [string]$env:OSSEO_VIEWER_DESKTOP
 $script:Session = $null
+# The agents window: one window for every hidden desktop. A tile per agent; clicking one shows it whole.
+$script:Root = [string]$env:OSSEO_VIEWER_ROOT
+$script:Tiles = @{}
+$script:EmptySince = $null
 
 # The session whose record (run/background-displays/<session>.json) names this viewer's hidden desktop.
 function Find-ViewerSession {
@@ -111,7 +115,7 @@ function Send-GuideClick([int]$mouseX, [int]$mouseY) {
   $top = ($box.Height - $image.Height * $scale) / 2
   $x = [int][Math]::Round([double]$script:Placed.x + ($mouseX - $left) / $scale)
   $y = [int][Math]::Round([double]$script:Placed.y + ($mouseY - $top) / $scale)
-  $desktop = [string]$env:OSSEO_VIEWER_DESKTOP
+  $desktop = $script:Desktop
   if ($desktop -notmatch '^osseo-bg-[0-9]{1,10}$') { return }
   $info = New-Object System.Diagnostics.ProcessStartInfo
   $info.FileName = $script:Node
@@ -149,7 +153,116 @@ function Draw-Guide($graphics) {
     }
   } finally { $pen.Dispose(); $font.Dispose(); $back.Dispose(); $ink.Dispose() }
 }
+# Every recorded hidden desktop, with the words for its tile. Only names Osseo makes are taken.
+function Get-ViewerAgents {
+  $folder = Join-Path $script:Run 'background-displays'
+  $agents = @()
+  if (-not (Test-Path -LiteralPath $folder)) { return $agents }
+  foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name) {
+    try { $record = [System.IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+    $display = [string]$record.display
+    if ($display -notmatch '^osseo-bg-[0-9]{1,10}$') { continue }
+    $words = @([string]$record.client, [string]$record.windowTitle) | Where-Object { $_ }
+    $doing = ''
+    if ($null -ne $record.activity) { $doing = ([string]$record.activity.label) + ' (' + ([string]$record.activity.outcome) + ')' }
+    $agents += @{ Display = $display; Title = ($words -join ' - '); Doing = $doing }
+  }
+  return $agents
+}
+
+# Show one desktop whole (its name), or the tiles (empty).
+function Select-ViewerDesktop([string]$desktop) {
+  $script:Desktop = $desktop
+  $script:Session = $null
+  $folder = Join-Path $script:Root $desktop
+  $script:Frame = Join-Path $folder 'frame.png'
+  $script:FrameInfo = Join-Path $folder 'frame.json'
+  $script:GuideFile = Join-Path $folder 'guide.json'
+  $script:FrameTime = [DateTime]::MinValue
+  $script:GuideTime = [DateTime]::MinValue
+  $script:Guide = $null
+  $script:Placed = $null
+  if ($null -ne $script:Picture.Image) { $old = $script:Picture.Image; $script:Picture.Image = $null; $old.Dispose() }
+  $script:Picture.Visible = ($desktop -ne '')
+  $script:Grid.Visible = ($desktop -eq '')
+}
+
+function Set-TilePicture($tile, [string]$file) {
+  if (-not (Test-Path -LiteralPath $file)) { return }
+  try {
+    $time = (Get-Item -LiteralPath $file).LastWriteTimeUtc
+    if ($time -eq $tile.Time) { return }
+    $stream = New-Object System.IO.MemoryStream(,[System.IO.File]::ReadAllBytes($file))
+    $old = $tile.Picture.Image
+    $tile.Picture.Image = [System.Drawing.Image]::FromStream($stream)
+    if ($null -ne $old) { $old.Dispose() }
+    $tile.Time = $time
+  } catch { }
+}
+
+function Add-ViewerTile([string]$display) {
+  $panel = New-Object System.Windows.Forms.Panel
+  $panel.Size = New-Object System.Drawing.Size(330, 250)
+  $picture = New-Object System.Windows.Forms.PictureBox
+  $picture.Size = New-Object System.Drawing.Size(320, 200)
+  $picture.Location = New-Object System.Drawing.Point(5, 5)
+  $picture.SizeMode = 'Zoom'
+  $picture.BackColor = [System.Drawing.Color]::FromArgb(24, 24, 27)
+  $picture.Cursor = [System.Windows.Forms.Cursors]::Hand
+  $picture.Tag = $display
+  # Looking at an agent changes nothing, so any click may do it.
+  $picture.Add_Click({ param($sender, $eventArgs) try { Select-ViewerDesktop ([string]$sender.Tag); Update-Viewer } catch { } })
+  $label = New-Object System.Windows.Forms.Label
+  $label.Location = New-Object System.Drawing.Point(5, 208)
+  $label.Size = New-Object System.Drawing.Size(320, 36)
+  [void]$panel.Controls.Add($picture)
+  [void]$panel.Controls.Add($label)
+  [void]$script:Grid.Controls.Add($panel)
+  $script:Tiles[$display] = @{ Panel = $panel; Picture = $picture; Label = $label; Time = [DateTime]::MinValue }
+}
+
+# Keeps the tiles equal to the records. One agent is shown whole; a desktop waiting with guide marks comes forward.
+function Update-ViewerAgents {
+  $agents = @(Get-ViewerAgents)
+  $names = @($agents | ForEach-Object { $_.Display })
+  foreach ($gone in @($script:Tiles.Keys | Where-Object { $names -notcontains $_ })) {
+    $script:Grid.Controls.Remove($script:Tiles[$gone].Panel)
+    $script:Tiles[$gone].Panel.Dispose()
+    $script:Tiles.Remove($gone)
+  }
+  foreach ($agent in $agents) { if (-not $script:Tiles.ContainsKey($agent.Display)) { Add-ViewerTile $agent.Display } }
+  if ($script:Desktop -ne '' -and $names -notcontains $script:Desktop) { Select-ViewerDesktop '' }
+  if ($script:Desktop -eq '' -and $names.Count -eq 1) { Select-ViewerDesktop $names[0] }
+  if ($script:Desktop -eq '') {
+    foreach ($agent in $agents) {
+      if (Test-Path -LiteralPath (Join-Path (Join-Path $script:Root $agent.Display) 'guide.json')) { Select-ViewerDesktop $agent.Display; break }
+    }
+  }
+  $script:Back.Visible = ($script:Desktop -ne '' -and $names.Count -gt 1)
+  if ($script:Desktop -eq '') {
+    foreach ($agent in $agents) {
+      $tile = $script:Tiles[$agent.Display]
+      $tile.Label.Text = $agent.Title + [Environment]::NewLine + $agent.Doing
+      Set-TilePicture $tile (Join-Path (Join-Path $script:Root $agent.Display) 'frame.png')
+    }
+  }
+  # As on Linux: the window closes by itself a minute after the last agent is gone.
+  if ($names.Count -gt 0) { $script:EmptySince = $null }
+  elseif ($null -eq $script:EmptySince) { $script:EmptySince = [DateTime]::UtcNow }
+  elseif (([DateTime]::UtcNow - $script:EmptySince).TotalSeconds -ge 60) { $form.Close() }
+  return $names.Count
+}
+
 function Update-Viewer {
+  if ($script:Root -ne '') {
+    $count = Update-ViewerAgents
+    if ($script:Desktop -eq '') {
+      if (Test-Path -LiteralPath (Join-Path $script:Run 'stop.requested')) { $script:Status.Text = 'Stopped' }
+      elseif (Test-Path -LiteralPath (Join-Path $script:Run 'pause.requested')) { $script:Status.Text = 'Paused' }
+      else { $script:Status.Text = [string]$count + ' agents. The buttons act on all of them.' }
+      return
+    }
+  }
   $script:Status.Text = Get-ViewerStatus
   Update-Guide
   if (-not (Test-Path -LiteralPath $script:Frame)) { return }
@@ -220,6 +333,12 @@ $bar = New-Object System.Windows.Forms.FlowLayoutPanel
 $bar.Dock = 'Bottom'
 $bar.Height = 40
 $bar.Padding = New-Object System.Windows.Forms.Padding(6)
+$script:Back = New-Object System.Windows.Forms.Button
+$script:Back.Text = 'Back'
+$script:Back.Width = 70
+$script:Back.Visible = $false
+$script:Back.Add_Click({ try { Select-ViewerDesktop ''; Update-Viewer } catch { } })
+[void]$bar.Controls.Add($script:Back)
 Add-ViewerButton $bar 'Pause' 'pause'
 Add-ViewerButton $bar 'Resume' 'resume'
 Add-ViewerButton $bar 'Stop' 'stop'
@@ -228,8 +347,14 @@ $script:Status = New-Object System.Windows.Forms.Label
 $script:Status.AutoSize = $true
 $script:Status.Padding = New-Object System.Windows.Forms.Padding(10, 6, 0, 0)
 [void]$bar.Controls.Add($script:Status)
+$script:Grid = New-Object System.Windows.Forms.FlowLayoutPanel
+$script:Grid.Dock = 'Fill'
+$script:Grid.AutoScroll = $true
+$script:Grid.Visible = $false
 $form.Controls.Add($script:Picture)
+$form.Controls.Add($script:Grid)
 $form.Controls.Add($bar)
+if ($script:Root -ne '') { Select-ViewerDesktop '' }
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 500

@@ -43,7 +43,9 @@ function viewerGuideFor(osseoDir: string, desktop: string): NonNullable<LinuxAut
       await writeFile(temporary, JSON.stringify({ hwnd: guide.windowId, expiresAt: guide.expiresAt, marks: guide.marks.map((mark) => ({ ...mark.bounds, text: mark.text.slice(0, 200) })) }), { mode: 0o600 });
       await rename(temporary, file);
     }
-    const viewerOpen = await readFile(path.join(osseoDir, "run", "viewers", `${slot}.json`), "utf8").then(() => true, () => false);
+    // The agents window (all.json) shows every desktop; a window of its own (--separate) shows this one.
+    const open = (name: string): Promise<boolean> => readFile(path.join(osseoDir, "run", "viewers", `${name}.json`), "utf8").then(() => true, () => false);
+    const viewerOpen = await open("all") || await open(slot);
     return { viewerOpen };
   };
 }
@@ -543,7 +545,7 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
     const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "osseo-cli", "dist", "index.js");
     if (!existsSync(cli)) return;
     try {
-      // Linux: one grid window for every agent. Windows: one viewer per hidden desktop that has none yet.
+      // One window for every agent (`viewer start`); asking again while it is open does nothing.
       const child = spawn(process.execPath, [cli, "viewer", "start"], { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, OSSEO_HOME: config.osseoDir } });
       child.on("error", () => undefined);
       child.unref();

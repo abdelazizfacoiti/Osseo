@@ -68,7 +68,7 @@ try {
 
   // 1. The viewer opens by itself, as on Linux.
   let viewerShown = false;
-  for (let i = 0; i < 40 && !viewerShown; i += 1) { await sleep(500); viewerShown = /Osseo viewer osseo-bg-/.test(realScreenTitles()); }
+  for (let i = 0; i < 40 && !viewerShown; i += 1) { await sleep(500); viewerShown = /Osseo agents/.test(realScreenTitles()); }
   check("the server opens the viewer by itself in background", viewerShown, realScreenTitles());
 
   // 2. Lanes: lane 1 opens Notepad while lane 2 opens Notepad with a file, at the same time.
@@ -81,6 +81,11 @@ try {
   const lane1Titles = ((await call("windows")).data?.windows ?? []).map((window) => window.title ?? "");
   check("lane 1 does not see lane 2's window", pad1 !== undefined && !lane1Titles.some((title) => /lane-note/i.test(title)), JSON.stringify(lane1Titles));
   check("nothing from the lanes appears on the person's screen", !/lane-note/i.test(realScreenTitles()));
+  // The agents window pictures every desktop for its tiles.
+  const frames = () => records().filter((record) => existsSync(path.join(home, "run", "viewer", record.display, "frame.png"))).length;
+  for (let i = 0; i < 30 && frames() < 2; i += 1) await sleep(500);
+  const viewers = readdirSync(path.join(home, "run", "viewers")).join(",");
+  check("one agents window shows both lanes", frames() === 2 && viewers === "all.json", `frames=${frames()} viewers=${viewers}`);
 
   // Typing in both lanes at once, each read back in its own lane.
   if (pad1 !== undefined && pad2 !== undefined) {
