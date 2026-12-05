@@ -41,6 +41,7 @@ and need `--apply`.
 | `osseo workflow list \| show \| run \| delete` | Saved, parameterised plans (`--param k=v`). |
 | `osseo schedule list \| add \| remove` | Run a workflow daily, on weekdays or every N minutes. |
 | `osseo task watch <id> [--follow]` / `task export <id>` | Follow a task, or export a redacted report. |
+| `osseo audit [summary \| export --out <file>]` | What agents did, from the redacted audit log; CSV or JSON lines, `--since 7d`. |
 | `osseo failures [summary \| show \| clear]` | Unexpected tool failures, grouped. |
 | `osseo overlay status \| hide` | Whether the panel and cards show; hide them. |
 

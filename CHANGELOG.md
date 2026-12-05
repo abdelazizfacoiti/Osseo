@@ -4,6 +4,7 @@
 
 - **Administrator policy:** a machine-wide `policy.toml` (`/etc/osseo/` or `C:\\ProgramData\\Osseo\\`) with `ask`/`never` rules that users and agents cannot loosen.
 - **Screenshots no longer pile up:** captures used only to read text are deleted at once, and captures Osseo named itself are removed after 7 days (`screenshots.retentionDays`, `0` keeps them). Files you named are never touched.
+- **`osseo audit`:** a summary of what agents did, and an export of every action (CSV or JSON lines) for your own records.
 - **Control panel:** `osseo panel` opens a local page in your browser to see running agents (pause, stop, move between screen and background), answer approvals, change settings and rules, and read recent failures. Agents cannot open or read it.
 - **Lanes:** a background session can drive up to four displays at once (`lane` 1-4), in parallel, on Linux and Windows.
 - **Background is per session:** ask an agent to work in the background and only that session moves; `osseo placement` sets where new sessions start. Browser logins persist in stable background profiles.
