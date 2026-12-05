@@ -42,7 +42,7 @@ export interface PanelPaths {
   agentHome: string;
   /** The config file Osseo reads (osseo config path). */
   configFile: string;
-  /** The failure log (logs/failures.jsonl under the home, unless OSSEO_LOG_FILE moves it). */
+  /** The failure log (beside the audit log, wherever OSSEO_LOG_FILE or the config's logFile puts it). */
   failureLog: string;
 }
 

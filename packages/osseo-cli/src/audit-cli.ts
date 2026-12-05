@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseSince } from "./failures-cli.js";
+import { configuredLogFile } from "./log-file.js";
 
 /*
  * `osseo audit summary|export`: what agents did on this machine, from the redacted audit log, for a person or a
@@ -15,10 +16,6 @@ type Entry = Record<string, unknown>;
 export const AUDIT_USAGE = "usage: osseo audit [summary] [--since 7d|<iso>] [--until <iso>] [--tool <name>] | export --out <file> [--format csv|jsonl] [--since ...] [--until ...] [--tool <name>]";
 
 export const AUDIT_COLUMNS = ["timestamp", "sessionId", "tool", "riskLevel", "ok", "preview", "approvalStatus", "confirmationStatus", "policySource", "policyNote", "inputSummary", "outputSummary", "durationMs"] as const;
-
-export function auditLogFile(agentHome: string, env: NodeJS.ProcessEnv = process.env): string {
-  return env.OSSEO_LOG_FILE ?? path.join(agentHome, "logs", "osseo.jsonl");
-}
 
 /** A spreadsheet runs a cell that starts with = + - @ as a formula; page and window text can end up in a summary. */
 export function csvCell(value: unknown): string {
@@ -65,7 +62,7 @@ export async function auditCommand(args: string[], agentHome: string, env: NodeJ
   const out = option(args, "out");
   if (sub === "export" && out === undefined) return { ok: false, command, error: AUDIT_USAGE };
 
-  const { entries, unreadable } = await readAudit(auditLogFile(agentHome, env), (entry) => {
+  const { entries, unreadable } = await readAudit(await configuredLogFile(agentHome, env), (entry) => {
     const at = String(entry.timestamp ?? "");
     return (since === undefined || at >= since) && (until === undefined || at <= until) && (tool === undefined || entry.tool === tool);
   });

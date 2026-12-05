@@ -862,7 +862,7 @@ async function main(): Promise<number> {
     else if (top === "panel") {
       const legacy = legacyConfigPath(home);
       const configFile = existsSync(publicConfig) ? publicConfig : existsSync(legacy) ? legacy : publicConfig;
-      result = await panelCommand(argv.slice(argv.indexOf("panel") + 1), { agentHome, configFile, failureLog: failureLogFile(agentHome), cliEntry: fileURLToPath(import.meta.url) });
+      result = await panelCommand(argv.slice(argv.indexOf("panel") + 1), { agentHome, configFile, failureLog: await failureLogFile(agentHome), cliEntry: fileURLToPath(import.meta.url) });
     }
     else if (top === "config") result = sub === "validate" ? await configValidate() : sub === "path" ? await configPath() : await configShow();
     else if (top === "update") result = await update(args);

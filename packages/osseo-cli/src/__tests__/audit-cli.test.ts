@@ -39,6 +39,16 @@ describe("osseo audit", () => {
     expect((await auditCommand(["export", "--out", out], home, {})).error).toMatch(/^file_exists/);
   });
 
+  it("reads the log where the config file puts it", async () => {
+    const home = await homeWithLog();
+    const moved = path.join(home, "company", "records.jsonl");
+    await mkdir(path.dirname(moved));
+    await writeFile(moved, await readFile(path.join(home, "logs", "osseo.jsonl"), "utf8"));
+    await rm(path.join(home, "logs"), { recursive: true });
+    await writeFile(path.join(home, "config.json"), JSON.stringify({ schemaVersion: 1, logFile: moved }));
+    expect((await auditCommand(["summary", "--json"], home, {})).data).toMatchObject({ actions: 3 });
+  });
+
   it("has nothing to say without a log", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "osseo-audit-empty-"));
     homes.push(home);
