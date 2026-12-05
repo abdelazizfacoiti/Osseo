@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { chmod, cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { closeSync, constants, existsSync, openSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { closeSync, existsSync, openSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSessionRunState, requestSessionFlag, clearSessionFlag, readSha256Sidecar, redactLocalPath, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
+import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSessionRunState, requestSessionFlag, clearSessionFlag, readSha256Sidecar, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
 import { probeWindowsDesktop } from "@osseo/os-windows";
 import { renderTaskHtml, renderTaskMarkdown } from "./task-export.js";
 import { COMMAND_USAGE, TOP_USAGE, wantsHelp } from "./help.js";

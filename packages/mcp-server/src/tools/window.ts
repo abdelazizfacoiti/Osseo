@@ -1,4 +1,4 @@
-import { toolFailure, toolSuccess, evaluateSafety, type WindowListResult, type WindowFocusResult, type DesktopWindowContext, type ToolResult } from "@osseo/core";
+import { toolFailure, toolSuccess, evaluateSafety, type WindowListResult, type WindowFocusResult, type ToolResult } from "@osseo/core";
 import { blockedMessage, DESKTOP_BLOCKED_CODE } from "../desktop-block.js";
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";

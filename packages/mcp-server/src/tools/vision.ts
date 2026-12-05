@@ -33,7 +33,7 @@ function matches(expected: DesktopWindowContext, actual: DesktopWindowContext): 
   return (expected.windowId === undefined || expected.windowId === actual.windowId) && (expected.appName === undefined || expected.appName === actual.appName) && (expected.pid === undefined || expected.pid === actual.pid) && (expected.title === undefined || expected.title === actual.title);
 }
 
-async function prepare(input: Base, context: OsseoMcpContext, mode: "ocr" | "layout" | "target_search" = "ocr"): Promise<VisionGroundingResult | { imagePath: string; source: "osseo_screenshot" | "osseo_output"; basename: string; sensitivity: ReturnType<typeof classifyAppSensitivity> }> {
+async function prepare(input: Base, context: OsseoMcpContext): Promise<VisionGroundingResult | { imagePath: string; source: "osseo_screenshot" | "osseo_output"; basename: string; sensitivity: ReturnType<typeof classifyAppSensitivity> }> {
   let actual: DesktopWindowContext | undefined;
   if (input.activeWindow !== undefined) {
     const expected: DesktopWindowContext = {
@@ -102,7 +102,7 @@ function failure(tool: string, result: VisionGroundingResult) {
 }
 
 async function analyze(input: Base, context: OsseoMcpContext, mode: "ocr" | "layout" | "target_search" = "ocr"): Promise<VisionGroundingResult> {
-  const prepared = await prepare(input, context, mode);
+  const prepared = await prepare(input, context);
   if ("supported" in prepared) return prepared;
   if (context.linux.analyzeImage === undefined) return failResult("ocr_backend_unavailable");
   return context.linux.analyzeImage({ imagePath: prepared.imagePath, source: prepared.source, basename: prepared.basename, mode, maxItems: input.maxItems ?? 500 });

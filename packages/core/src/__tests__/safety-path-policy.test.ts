@@ -1,4 +1,3 @@
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { classifyPath, getDefaultPolicy, isOsseoControlWindowTitle, resolveAllowedWriteRoots } from "../index.js";
 

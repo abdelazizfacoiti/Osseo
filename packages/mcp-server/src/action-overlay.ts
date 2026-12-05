@@ -172,7 +172,6 @@ export class ToolActionOverlay {
   #framePhase: ToolActionPhase | undefined;
   #framePromise: Promise<void> | undefined;
   #frameGeneration = 0;
-  #ringVisible = false;
   /** Until when a ring may be on screen; a window capture clears surfaces only while this is in the future. */
   #ringUntil = 0;
   #frameKeepAlive: ReturnType<typeof setInterval> | undefined;
@@ -439,7 +438,6 @@ export class ToolActionOverlay {
     const phase = this.#currentPhase();
     const current = this.#currentAction();
     const badge = BADGES[phase];
-    const tool = current?.tool ?? this.#last?.tool ?? "action";
     const risk = current?.riskLevel ?? this.#last?.riskLevel ?? "medium";
     const step = current?.step ?? this.#last?.step;
     const stepLabel = step === undefined ? undefined : `Step ${Math.min(step.total, step.index + 1)}/${step.total}`;
@@ -616,20 +614,18 @@ export class ToolActionOverlay {
         sensitivity: "public",
         ttlMs: ttl
       });
-      if (generation === this.#ringGeneration) {
-        this.#ringVisible = result.ok;
-      } else if (result.ok) {
+      // Hidden or replaced while it was being drawn: take it down again.
+      if (generation !== this.#ringGeneration && result.ok) {
         try { await this.#manager.dismiss(this.#ringOverlayId()); } catch { /* Best effort. */ }
       }
     } catch {
-      if (generation === this.#ringGeneration) this.#ringVisible = false;
+      /* The ring is best effort. */
     }
   }
 
   async #hideRing(): Promise<void> {
     this.#ringUntil = 0;
     this.#ringGeneration++;
-    this.#ringVisible = false;
     try {
       await this.#manager.dismiss(this.#ringOverlayId());
     } catch {

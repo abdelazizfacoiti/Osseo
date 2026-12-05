@@ -98,9 +98,9 @@ async function stop(server: ChildProcess): Promise<void> {
   clearTimeout(timer);
 }
 
-export async function selftestCommand(args: string[], agentHome: string, deps: SelftestDeps = {}): Promise<Output> {
+export async function selftestCommand(args: string[], _agentHome: string, deps: SelftestDeps = {}): Promise<Output> {
   const { flags } = parseFlags(args);
-  if (flags.has("viewer")) return selftestViewerCommand(args, agentHome, deps);
+  if (flags.has("viewer")) return selftestViewerCommand(args, deps);
   const json = flags.has("json");
   const mcpEntry = deps.mcpEntry;
   const steps: SelftestStep[] = STEP_NAMES.map((name) => ({ name, status: "skipped", ms: 0, detail: "skipped" }));
@@ -297,7 +297,7 @@ async function stopViewerAndWait(home: string, stopViewer: (target: string) => P
   }
 }
 
-export async function selftestViewerCommand(args: string[], agentHome: string, deps: ViewerSelftestDeps = {}): Promise<Output> {
+export async function selftestViewerCommand(args: string[], deps: ViewerSelftestDeps = {}): Promise<Output> {
   const { flags } = parseFlags(args);
   const json = flags.has("json");
   const steps: SelftestStep[] = VIEWER_STEP_NAMES.map((name) => ({ name, status: "skipped", ms: 0, detail: "skipped" }));

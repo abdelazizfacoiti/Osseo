@@ -10,7 +10,7 @@ import { createNumberedTools } from "./tools/numbered.js";
 import { hiddenToolHint, isDefaultTool, listedTools } from "./tool-profile.js";
 import { renderResultText, type OutputVerbosity, type StateHolder } from "./lean-output.js";
 import { spawn } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath,} from "node:url";
 import path from "node:path";
 
 /**
@@ -133,7 +133,6 @@ async function writeBackgroundRecord(osseoDir: string, sessionId: string, displa
   }
   await rm(latest, { force: true });
 }
-import os from "node:os";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -182,7 +181,6 @@ import {
   performLinuxPointerAction,
   moveLinuxFile,
   detectLinuxApp,
-  detectLinuxAccessibilitySupport,
   ensureLinuxDir,
   findLinuxAccessibilityElements,
   readLinuxTextAtPoint,
