@@ -70,6 +70,7 @@ const configFileSchema = z
     approvals: z.object({ chat: z.boolean().optional() }).strict().optional(),
     attention: z.object({ sound: z.boolean().optional(), soundIntervalMs: z.number().int().min(2_000).max(120_000).optional() }).strict().optional(),
     replay: z.object({ onTaskFinish: z.boolean().optional() }).strict().optional(),
+    screenshots: z.object({ retentionDays: z.number().int().min(0).max(3650).optional() }).strict().optional(),
     tools: z.object({ profile: z.enum(["desktop", "full"]).optional() }).strict().optional(),
     autoInstallDependencies: z.boolean().optional(),
     speech: speechSchema.optional(),
@@ -212,6 +213,7 @@ export async function loadOsseoConfig(options: LoadConfigOptions = {}): Promise<
       ...(fileConfig.attention.soundIntervalMs === undefined ? {} : { soundIntervalMs: fileConfig.attention.soundIntervalMs })
     } }),
     replay: { onTaskFinish: fileConfig.replay?.onTaskFinish ?? false },
+    screenshots: { retentionDays: fileConfig.screenshots?.retentionDays ?? 7 },
     tools: { profile: z.enum(["desktop", "full"]).parse(env.OSSEO_TOOLS_PROFILE ?? fileConfig.tools?.profile ?? "desktop") },
     autoInstallDependencies: fileConfig.autoInstallDependencies ?? true,
     speech,

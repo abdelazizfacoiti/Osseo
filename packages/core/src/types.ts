@@ -471,6 +471,8 @@ export interface OsseoConfig {
   attention?: { sound?: boolean; soundIntervalMs?: number };
   /** onTaskFinish: write a session replay in the background when an explicit task finishes. Default false. */
   replay?: { onTaskFinish: boolean };
+  /** Days the captures Osseo named itself are kept; 0 keeps them. */
+  screenshots?: { retentionDays: number };
   /** Which tools tools/list shows. Hidden tools stay callable. Default desktop. */
   tools?: { profile: "desktop" | "full" };
   autoInstallDependencies?: boolean;

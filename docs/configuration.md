@@ -23,6 +23,7 @@ are not here: they live in [`policy.toml`](safety.md#your-rules-osseopolicytoml)
 | `attention.soundIntervalMs` | `8000` | Gap between chimes. |
 | `execution.placement` | `"foreground"` | `background` runs the agent on a separate virtual display (see `osseo viewer`). |
 | `execution.yieldToUser` | `true` | The agent yields when you start using the mouse or keyboard. |
+| `screenshots.retentionDays` | `7` | Captures Osseo named itself are deleted after this many days; `0` keeps them. Files you or the agent named stay. |
 | `execution.maxActionsPerTask` | `500` | Upper bound on actions in one task. |
 | `replay.onTaskFinish` | `false` | Build a replay page automatically when a task ends. |
 | `notifications.pushUrl` | none | An https URL (for example a private ntfy topic) that gets a generic "Osseo is waiting for you" message. It cannot approve anything. |

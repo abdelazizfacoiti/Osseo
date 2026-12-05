@@ -245,6 +245,7 @@ import {
 import { OVERLAY_FRAME_THICKNESS } from "./frame-trim.js";
 import { WindowsHelperProcess, createWindowsDesktop, openWindowsUrl, toTesseractTsv, openAndRaise, createWindowsTransport, createHiddenDesktop, launchCommand, type HiddenDesktop, type OcrReply } from "@osseo/os-windows";
 import { createOverlayRenderer, sweepOrphanedOverlayRenderers, VisualSurfaceCoordinator, WindowsOverlayRenderer, windowsOverlayEnabled, type OverlayRenderer } from "@osseo/app-overlay";
+import { pruneScreenshots } from "./screenshot-retention.js";
 import type { OsseoMcpContext, LinuxAutomation } from "./context.js";
 import { createDesktopTools } from "./tools/desktop.js";
 import { createAppTools } from "./tools/app.js";
@@ -472,6 +473,8 @@ export async function createOsseoMcpServer(options: OsseoServerOptions = {}): Pr
   await ensurePrivateDirectory(config.osseoDir).catch(() => undefined);
   // The commented default policy.toml, written once and never over an existing file.
   await ensurePolicyFile(config.osseoDir).catch(() => undefined);
+  // Not awaited: tidying old captures must never slow or stop a session's start.
+  void pruneScreenshots(config.osseoDir, config.screenshots?.retentionDays ?? 7).catch(() => undefined);
   const sessionId = options.sessionId ?? createSessionId();
   // Background placement: all desktop work happens on a nested display (Linux) or a hidden desktop (Windows).
   // If it cannot start, fail loudly: quietly acting on the person's screen is what they asked to avoid.

@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { classifyAppSensitivity, evaluateSafety, rankVisionTargets, toolFailure, toolSuccess, type DesktopWindowContext, type ToolResult, type VisionGroundingResult } from "@osseo/core";
@@ -170,10 +170,16 @@ export async function findScreenTextMatches(
   try { hash = createHash("sha256").update(await readFile(capturePath)).digest("hex"); } catch { hash = undefined; }
   const cacheKey = hash === undefined ? undefined : `${context.sessionId}:${hash}`;
   const cached = cacheKey === undefined ? undefined : OCR_CACHE.get(cacheKey);
-  const data = cached !== undefined && Date.now() - cached.at < OCR_CACHE_MS
-    ? cached.data
-    // Same window, by id and process: its title may change while it loads, which is not another window.
-    : await analyze({ imagePath: capturePath, activeWindow: sameWindow(current.activeWindow) }, context);
+  let data: VisionGroundingResult;
+  try {
+    data = cached !== undefined && Date.now() - cached.at < OCR_CACHE_MS
+      ? cached.data
+      // Same window, by id and process: its title may change while it loads, which is not another window.
+      : await analyze({ imagePath: capturePath, activeWindow: sameWindow(current.activeWindow) }, context);
+  } finally {
+    // This capture was only for reading its text: keeping a picture of the screen would serve nothing.
+    await rm(capturePath, { force: true }).catch(() => undefined);
+  }
   if (!data.supported) return failure("vision.find_text_on_screen", data);
   if (cacheKey !== undefined && cached === undefined) {
     if (OCR_CACHE.size > 20) OCR_CACHE.delete(OCR_CACHE.keys().next().value as string);

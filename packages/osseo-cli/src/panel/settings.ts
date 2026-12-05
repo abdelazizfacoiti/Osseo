@@ -129,6 +129,11 @@ export const SETTINGS: SettingSpec[] = [
     type: { kind: "toggle" }
   },
   {
+    key: "screenshots.retentionDays", group: "agent", label: "Keep screenshots (days)", applies: "new_sessions", defaultValue: 7,
+    help: "Captures Osseo named itself are deleted after this many days; 0 keeps them. Files you or the agent named are never deleted.",
+    type: { kind: "number", min: 0, max: 3650 }
+  },
+  {
     key: "autoInstallDependencies", group: "agent", label: "Offer to install missing packages", applies: "new_sessions", defaultValue: true,
     help: "On first start, ask once (with a password prompt) to install desktop packages Osseo needs.",
     type: { kind: "toggle" }
