@@ -40,6 +40,8 @@ const config = path.join(home, "config.json");
 writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, overlay: { mode: "off" }, approvals: { chat: false } }));
 const note = path.join(home, "lane-note.txt");
 writeFileSync(note, "opened in lane two\r\n");
+const noteOne = path.join(home, "lane-first.txt");
+writeFileSync(noteOne, "opened in lane one\r\n");
 const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
 delete env.OSSEO_HOST;
 delete env.OSSEO_TOOLS_PROFILE;
@@ -59,7 +61,8 @@ try {
   const why = (r) => r.error ? `${r.error.code}: ${r.error.message}` : JSON.stringify({ data: r.data, observations: r.observations }).slice(0, 500);
   const findPad = async (lane, pattern = /notepad/i) => {
     for (let i = 0; i < 40; i += 1) {
-      const found = (await call("windows", lane === 1 ? {} : { lane })).data?.windows?.find((window) => pattern.test(window.title ?? ""));
+      const listed = (await call("windows", lane === 1 ? {} : { lane })).data?.windows ?? [];
+      const found = listed.find((window) => pattern.test(window.title ?? ""));
       if (found !== undefined) return found;
       await sleep(500);
     }
@@ -72,14 +75,15 @@ try {
   check("the server opens the viewer by itself in background", viewerShown, realScreenTitles());
 
   // 2. Lanes: lane 1 opens Notepad while lane 2 opens Notepad with a file, at the same time.
-  const [one, two] = await Promise.all([call("open", { app: "notepad.exe" }), call("open", { app: "notepad.exe", file: note, lane: 2 })]);
+  const [one, two] = await Promise.all([call("open", { app: "notepad.exe", file: noteOne }), call("open", { app: "notepad.exe", file: note, lane: 2 })]);
   check("open runs in lane 1 and lane 2 at once", one.ok === true && two.ok === true, `${why(one)} | ${why(two)}`);
   check("lane 2 is its own hidden desktop with its own record", records().length === 2 && records().some((record) => /\.lane2$/.test(record.sessionId ?? "")), JSON.stringify(records()));
-  const pad1 = await findPad(1);
+  const pad1 = await findPad(1, /lane-first/i);
   const pad2 = await findPad(2, /lane-note/i);
   check("open { app, file } opens the file on the hidden desktop", pad2 !== undefined, JSON.stringify((await call("windows", { lane: 2 })).data?.windows?.map((window) => window.title)));
-  const lane1Titles = ((await call("windows")).data?.windows ?? []).map((window) => window.title ?? "");
-  check("lane 1 does not see lane 2's window", pad1 !== undefined && !lane1Titles.some((title) => /lane-note/i.test(title)), JSON.stringify(lane1Titles));
+  // By window handle: Windows 11 Notepad restores unsaved tabs, so another instance may show a same-named tab.
+  const lane1 = (await call("windows")).data?.windows ?? [];
+  check("lane 1 does not see lane 2's window", pad1 !== undefined && pad2 !== undefined && !lane1.some((window) => window.windowId === pad2.windowId), JSON.stringify(lane1));
   check("nothing from the lanes appears on the person's screen", !/lane-note/i.test(realScreenTitles()));
   // The agents window pictures every desktop for its tiles.
   const frames = () => records().filter((record) => existsSync(path.join(home, "run", "viewer", record.display, "frame.png"))).length;
@@ -97,7 +101,7 @@ try {
     const [seen1, seen2, cross] = await Promise.all([
       call("wait", { text: "alpha", timeoutMs: 8000 }),
       call("wait", { text: "bravo", timeoutMs: 8000, lane: 2 }),
-      call("wait", { text: "bravo", timeoutMs: 1500 })
+      call("wait", { text: "bravo lane", timeoutMs: 1500 })
     ]);
     check("typing in two lanes at once lands in each lane's own app", typed1.ok === true && typed2.ok === true && seen1.ok === true && seen2.ok === true && cross.ok !== true, `${why(typed1)} | ${why(typed2)} | ${why(seen1)} | ${why(seen2)} | cross=${cross.ok}`);
   }
@@ -107,12 +111,12 @@ try {
     await call("windows", { focus: pad1.windowId });
     const maximized = await call("key", { keys: "win+up" });
     await sleep(500);
-    const big = boundsOf(await findPad(1));
+    const big = boundsOf(await findPad(1, /lane-first|alpha/i));
     const width = screenWidth();
     check("Win+Up maximizes the hidden app", maximized.ok === true && big !== undefined && big.width >= width - 40, `${why(maximized)} bounds=${JSON.stringify(big)} screen=${width}`);
     const left = await call("key", { keys: "win+left" });
     await sleep(500);
-    const half = boundsOf(await findPad(1));
+    const half = boundsOf(await findPad(1, /lane-first|alpha/i));
     check("Win+Left puts it on the left half", left.ok === true && half !== undefined && half.x <= 10 && Math.abs(half.width - width / 2) <= 40, `${why(left)} bounds=${JSON.stringify(half)} screen=${width}`);
     check("the shortcuts did not touch the person's screen", !/alpha lane/.test(realScreenTitles()));
   }
