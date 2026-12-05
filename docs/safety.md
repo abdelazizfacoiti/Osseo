@@ -91,7 +91,8 @@ An administrator can put rules in a machine-wide file with the same format as `p
 | Windows | `C:\ProgramData\Osseo\policy.toml` |
 
 These rules may only be `ask` or `never`. For each action the stricter of the administrator's first matching rule
-and the person's decides, so neither a personal rule nor "Always allow here" loosens it. If the file cannot be read
+and the person's decides, so neither a personal rule nor "Always allow here" loosens it. An administrator's `ask` is
+asked for that exact action, even inside a plan the person already approved. If the file cannot be read
 or holds an `allow` rule, its last good rules apply, or else everything is refused until it is fixed.
 `osseo policy list` and the control panel show them, and the audit log records `managed_rule:<line>`.
 

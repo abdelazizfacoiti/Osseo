@@ -34,6 +34,8 @@ export interface PolicyGateResult {
   note?: string;
   /** A file rule removed the approval this call would otherwise need. */
   allowedByRule: boolean;
+  /** The administrator asks for this each time: no plan approval may stand in for it. */
+  askEachTime?: true;
   /** What the approval would be about; stored on the confirmation for "Always allow here". */
   policyTarget?: ConfirmationPolicyTarget;
 }
@@ -150,6 +152,7 @@ export async function applyFilePolicy(
       source,
       ...(note === undefined ? {} : { note }),
       allowedByRule: false,
+      ...(outcome.managed === true ? { askEachTime: true as const } : {}),
       policyTarget
     };
   }

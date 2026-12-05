@@ -531,11 +531,13 @@ async function executeGoverned(
   // Decision order: built-in floors, then policy.toml (first match wins), then the classifier's
   // own decision, which is already in `effect`.
   let policyAllows = false;
+  let askEachTime = false;
   let policyTarget: ConfirmationPolicyTarget | undefined;
   try {
     const gated = await applyFilePolicy(tool, parsedInput, effect, context);
     effect = gated.effect;
     policyAllows = gated.allowedByRule;
+    askEachTime = gated.askEachTime === true;
     policyTarget = gated.policyTarget;
     audit.policySource = gated.source;
     if (gated.note !== undefined) audit.policyNote = gated.note;
@@ -604,7 +606,8 @@ async function executeGoverned(
   }
 
   let confirmationAccepted = false;
-  const planCovers = context.planApproval !== undefined
+  const planCovers = !askEachTime
+    && context.planApproval !== undefined
     && context.planApproval.planFingerprint.length > 0
     && (riskLevel === "low" || (riskLevel === "medium" && context.planApproval.maxRisk === "medium"));
   if (requiresConfirmation && planCovers) {
