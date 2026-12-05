@@ -44,7 +44,7 @@ const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
 delete env.OSSEO_HOST;
 delete env.OSSEO_TOOLS_PROFILE;
 const cli = (...args) => JSON.parse(execFileSync(process.execPath, [CLI, ...args, "--json"], { env, encoding: "utf8" }));
-const records = () => { try { return readdirSync(path.join(home, "run", "background-displays")).map((file) => JSON.parse(readFileSync(path.join(home, "run", "background-displays", file), "utf8"))); } catch { return []; } };
+const records = () => { try { return readdirSync(path.join(home, "run", "background-displays")).filter((file) => file.endsWith(".json")).map((file) => JSON.parse(readFileSync(path.join(home, "run", "background-displays", file), "utf8"))); } catch { return []; } };
 const boundsOf = (window) => window?.bounds ?? (window?.width === undefined ? undefined : { x: window.x, y: window.y, width: window.width, height: window.height });
 
 let client;

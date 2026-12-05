@@ -106,6 +106,20 @@ export function friendlyClientName(name: string | undefined): string | undefined
   return name.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 32) || undefined;
 }
 
+/**
+ * Windows refuses to replace or remove a file while another process has it open without delete sharing (an
+ * antivirus scan, the viewer): try again for a moment.
+ */
+async function whenUnlocked(action: () => Promise<void>): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await action(); } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 async function writeBackgroundRecord(osseoDir: string, sessionId: string, display: string | undefined, details: TileDetails = {}): Promise<void> {
   const directory = path.join(osseoDir, "run", "background-displays");
   const own = path.join(directory, `${sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120)}.json`);
@@ -115,7 +129,7 @@ async function writeBackgroundRecord(osseoDir: string, sessionId: string, displa
     // Writes may overlap (a call's start and end), so each has its own temporary file.
     const temporary = `${file}.tmp-${process.pid}-${(recordWrites += 1)}`;
     await writeFile(temporary, `${JSON.stringify(value)}\n`, { encoding: "utf8", mode: 0o600 });
-    await rename(temporary, file);
+    try { await whenUnlocked(() => rename(temporary, file)); } catch (error) { await rm(temporary, { force: true }); throw error; }
   };
   if (display !== undefined) {
     // The viewer shows `activity` under the agent's tile: a short public label (as on the task card), never typed text.
@@ -125,7 +139,7 @@ async function writeBackgroundRecord(osseoDir: string, sessionId: string, displa
     if (details.activity === undefined) await write(latest, { display });
     return;
   }
-  await rm(own, { force: true });
+  await whenUnlocked(() => rm(own, { force: true }));
   const others = await readdir(directory).catch(() => [] as string[]);
   for (const name of others.filter((entry) => entry.endsWith(".json"))) {
     try {

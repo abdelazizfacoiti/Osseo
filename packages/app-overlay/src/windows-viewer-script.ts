@@ -46,7 +46,7 @@ function Find-ViewerSession {
   $folder = Join-Path $script:Run 'background-displays'
   if (-not (Test-Path -LiteralPath $folder)) { return $null }
   foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction SilentlyContinue) {
-    try { $record = [System.IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+    try { $record = (Read-SharedText $file.FullName) | ConvertFrom-Json } catch { continue }
     $id = [string]$record.sessionId
     if ([string]$record.display -ceq $script:Desktop -and $id -match '^[A-Za-z0-9._:-]{1,120}$') { return $id }
   }
@@ -95,7 +95,7 @@ function Update-Guide {
   if ($time -ne $script:GuideTime) {
     $script:GuideTime = $time
     $script:Guide = $null
-    if ($time -ne [DateTime]::MinValue) { try { $script:Guide = [System.IO.File]::ReadAllText($script:GuideFile) | ConvertFrom-Json } catch { } }
+    if ($time -ne [DateTime]::MinValue) { try { $script:Guide = (Read-SharedText $script:GuideFile) | ConvertFrom-Json } catch { } }
     $script:Picture.Invalidate()
   }
   if ($null -ne $script:Guide) {
@@ -153,13 +153,25 @@ function Draw-Guide($graphics) {
     }
   } finally { $pen.Dispose(); $font.Dispose(); $back.Dispose(); $ink.Dispose() }
 }
+# Reads a file the server or the frame loop may replace at any moment: sharing delete and write, so reading never
+# makes their rename or remove fail.
+function Read-SharedBytes([string]$file) {
+  $stream = New-Object System.IO.FileStream($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+  try {
+    $memory = New-Object System.IO.MemoryStream
+    $stream.CopyTo($memory)
+    return ,$memory.ToArray()
+  } finally { $stream.Dispose() }
+}
+function Read-SharedText([string]$file) { return [System.Text.Encoding]::UTF8.GetString((Read-SharedBytes $file)) }
+
 # Every recorded hidden desktop, with the words for its tile. Only names Osseo makes are taken.
 function Get-ViewerAgents {
   $folder = Join-Path $script:Run 'background-displays'
   $agents = @()
   if (-not (Test-Path -LiteralPath $folder)) { return $agents }
   foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name) {
-    try { $record = [System.IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+    try { $record = (Read-SharedText $file.FullName) | ConvertFrom-Json } catch { continue }
     $display = [string]$record.display
     if ($display -notmatch '^osseo-bg-[0-9]{1,10}$') { continue }
     $words = @([string]$record.client, [string]$record.windowTitle) | Where-Object { $_ }
@@ -192,7 +204,7 @@ function Set-TilePicture($tile, [string]$file) {
   try {
     $time = (Get-Item -LiteralPath $file).LastWriteTimeUtc
     if ($time -eq $tile.Time) { return }
-    $stream = New-Object System.IO.MemoryStream(,[System.IO.File]::ReadAllBytes($file))
+    $stream = New-Object System.IO.MemoryStream(,(Read-SharedBytes $file))
     $old = $tile.Picture.Image
     $tile.Picture.Image = [System.Drawing.Image]::FromStream($stream)
     if ($null -ne $old) { $old.Dispose() }
@@ -270,14 +282,14 @@ function Update-Viewer {
     $time = (Get-Item -LiteralPath $script:Frame).LastWriteTimeUtc
     if ($time -eq $script:FrameTime) { return }
     # Read the bytes first: Image.FromFile would keep the file locked while the frame loop rewrites it.
-    $bytes = [System.IO.File]::ReadAllBytes($script:Frame)
+    $bytes = (Read-SharedBytes $script:Frame)
     $stream = New-Object System.IO.MemoryStream(,$bytes)
     $image = [System.Drawing.Image]::FromStream($stream)
     $old = $script:Picture.Image
     $script:Picture.Image = $image
     if ($null -ne $old) { $old.Dispose() }
     $script:Placed = $null
-    try { $script:Placed = [System.IO.File]::ReadAllText($script:FrameInfo) | ConvertFrom-Json } catch { }
+    try { $script:Placed = (Read-SharedText $script:FrameInfo) | ConvertFrom-Json } catch { }
     $script:FrameTime = $time
   } catch { }
 }
