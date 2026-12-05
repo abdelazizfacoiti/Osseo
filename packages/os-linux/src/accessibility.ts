@@ -308,19 +308,9 @@ def role_name(node):
         return "unknown"
 
 def state_flags(node):
-    sensitive = False
-    hidden = False
-
-    try:
-        state_set = node.getState()
-        if state_set.contains(pyatspi.STATE_PASSWORD_TEXT):
-            sensitive = True
-        if not state_set.contains(pyatspi.STATE_SHOWING):
-            hidden = True
-    except Exception:
-        pass
-
-    return sensitive, hidden
+    # AT-SPI has no password state: the role is what marks a password field. "hidden" is not derived from the
+    # SHOWING state: toolkits set it unevenly, and see would drop controls that are on screen.
+    return role_name(node) == "password text", False
 
 def safe_text(node, include_text, sensitive, hidden):
     if not include_text or sensitive or hidden:
@@ -892,21 +882,22 @@ def cached_tree(root_index, root):
         count["n"] += 1
         info = nodes[path]
         role = normalize(Atspi.role_get_name(info["role"])) or "unknown"
+        secret = role == "password text"
         result = {
             "id": f"{pid}:{'/'.join(parts)}",
             "role": role,
             "name": clamp_text(info["name"]),
             "text": None,
-            "description": clamp_text(info["description"]),
+            "description": None if secret else clamp_text(info["description"]),
             "bounds": None,
             "enabled": has(info["bits"], Atspi.StateType.ENABLED) or has(info["bits"], Atspi.StateType.SENSITIVE),
-            "sensitive": False,
+            "sensitive": secret,
             "hidden": False
         }
         if path in extents:
             x, y, width, height = extents[path]
             result["bounds"] = {"x": int(x), "y": int(y), "width": int(width), "height": int(height)}
-        if path in texts and texts[path]:
+        if not secret and path in texts and texts[path]:
             result["text"] = clamp_text(texts[path])
         if role in ("frame", "window", "dialog", "alert", "file chooser"):
             result["active"] = has(info["bits"], Atspi.StateType.ACTIVE)
