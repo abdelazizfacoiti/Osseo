@@ -40,6 +40,7 @@ $script:Session = $null
 $script:Root = [string]$env:OSSEO_VIEWER_ROOT
 $script:Tiles = @{}
 $script:EmptySince = $null
+$script:Alone = $false
 
 # The session whose record (run/background-displays/<session>.json) names this viewer's hidden desktop.
 function Find-ViewerSession {
@@ -223,7 +224,7 @@ function Add-ViewerTile([string]$display) {
   $picture.Cursor = [System.Windows.Forms.Cursors]::Hand
   $picture.Tag = $display
   # Looking at an agent changes nothing, so any click may do it.
-  $picture.Add_Click({ param($sender, $eventArgs) try { Select-ViewerDesktop ([string]$sender.Tag); Update-Viewer } catch { } })
+  $picture.Add_Click({ param($sender, $eventArgs) try { $script:Alone = $false; Select-ViewerDesktop ([string]$sender.Tag); Update-Viewer } catch { } })
   $label = New-Object System.Windows.Forms.Label
   $label.Location = New-Object System.Drawing.Point(5, 208)
   $label.Size = New-Object System.Drawing.Size(320, 36)
@@ -244,7 +245,9 @@ function Update-ViewerAgents {
   }
   foreach ($agent in $agents) { if (-not $script:Tiles.ContainsKey($agent.Display)) { Add-ViewerTile $agent.Display } }
   if ($script:Desktop -ne '' -and $names -notcontains $script:Desktop) { Select-ViewerDesktop '' }
-  if ($script:Desktop -eq '' -and $names.Count -eq 1) { Select-ViewerDesktop $names[0] }
+  # Shown whole only because it was alone: when another agent appears, back to the tiles.
+  if ($script:Alone -and $names.Count -gt 1) { $script:Alone = $false; Select-ViewerDesktop '' }
+  if ($script:Desktop -eq '' -and $names.Count -eq 1) { Select-ViewerDesktop $names[0]; $script:Alone = $true }
   if ($script:Desktop -eq '') {
     foreach ($agent in $agents) {
       if (Test-Path -LiteralPath (Join-Path (Join-Path $script:Root $agent.Display) 'guide.json')) { Select-ViewerDesktop $agent.Display; break }
