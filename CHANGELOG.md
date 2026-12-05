@@ -11,6 +11,7 @@
 - **Plan approvals show what they cover:** the prompt for a multi-step plan now names the steps it approves, and an administrator's `ask` is never covered by a plan approval.
 - **Panel shows when it is your turn:** a take-over or hand-off that holds every agent is shown with what it waits for, and an “I'm done” button (before, the panel said Ready).
 - **Fixed:** `osseo audit`, `osseo failures` and the panel read the log where `logFile` in the config puts it; with a moved log they said nothing had happened. `osseo replay` follows it too, and no longer lists a failed action twice.
+- **Fixed:** `osseo selftest --viewer` failed since the server began opening the agents window itself, and could leave that window running.
 - **Control panel:** `osseo panel` opens a local page in your browser to see running agents (pause, stop, move between screen and background), answer approvals, change settings and rules, and read recent failures. Agents cannot open or read it.
 - **Lanes:** a background session can drive up to four displays at once (`lane` 1-4), in parallel, on Linux and Windows.
 - **Background is per session:** ask an agent to work in the background and only that session moves; `osseo placement` sets where new sessions start. Browser logins persist in stable background profiles.

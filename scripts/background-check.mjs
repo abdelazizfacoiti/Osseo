@@ -171,8 +171,12 @@ try {
   if (field !== undefined) await a("type", { n: field, text: "Ada" });
   const save = pick("button", "Save name");
   const saved = save === undefined ? { ok: false, error: { code: "no_button", message: items.slice(0, 300) } } : await a("click", { n: save });
-  await sleep(800);
-  const titles = (await a("windows")).data?.windows?.map((window) => window.title) ?? [];
+  // The window's title follows the page's, sometimes more than a second later.
+  let titles = [];
+  for (let attempt = 0; attempt < 16 && !titles.some((title) => /Saved Ada/.test(title ?? "")); attempt += 1) {
+    await sleep(500);
+    titles = (await a("windows")).data?.windows?.map((window) => window.title) ?? [];
+  }
   check("the agent's browser took the form on the background display", saved.ok === true && titles.some((title) => /Saved Ada/.test(title ?? "")), `${why(saved)} titles=${JSON.stringify(titles)}`);
   check("the browser is not on the person's screen", count(realTitles(), /Osseo Background Form|Saved Ada/) === 0);
 
