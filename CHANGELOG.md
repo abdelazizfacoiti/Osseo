@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Control panel:** `osseo panel` opens a local page in your browser to see running agents (pause, stop, move between screen and background), answer approvals, change settings and rules, and read recent failures. Agents cannot open or read it.
+- **Lanes:** a background session can drive up to four displays at once (`lane` 1-4), in parallel, on Linux and Windows.
+- **Background is per session:** ask an agent to work in the background and only that session moves; `osseo placement` sets where new sessions start. Browser logins persist in stable background profiles.
+- **One agents window** with a tile per background agent or lane, on Linux and now Windows.
+- **`open { app, file }`** opens a file in an app; background editors start as their own instance.
+- **Windows:** lanes, open with a file, per-agent controls and Settings in the viewer, tray entries for the viewer and the panel, Win+arrow/D/M on hidden desktops. Fixed: the viewer's reads could block record updates.
+- **Fixed:** password fields in desktop apps were not marked sensitive, so their text could appear in accessibility reads. Two sessions on one shared host could see each other's numbered views. The side panel could keep its screen space after a wait ended. `wait` now ends at once when paused; focus without a window manager no longer reports false failures; a changed window title no longer fails on-screen text checks. Failure logs name the invalid field.
+- **Security:** `cross-spawn` updated (critical advisory on Windows).
+
 ## 0.1.1 (2026-11-24)
 
 - **Dependencies:** zod 3 to 4.6.7 (fixes the memory-use advisory on oversized input) and vitest 3 to 4.1; `npm audit` now reports 0 vulnerabilities. The only code changes were `z.record(value)` becoming `z.record(z.string(), value)` and two test mock types; tool schemas are unchanged (the generated tools reference is identical).

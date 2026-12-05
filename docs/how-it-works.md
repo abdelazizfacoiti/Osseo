@@ -79,8 +79,19 @@ Several agent sessions share one small local host and therefore one panel and on
 
 ## Working in the background
 
-With `"execution": { "placement": "background" }` the agent works on a separate virtual display instead of your
-screen; `osseo viewer start` shows it in a small window with Pause, Resume and Stop.
+Ask an agent to work in the background and that session moves to its own hidden display (Linux) or hidden desktop
+(Windows) while you keep using your screen. The Osseo agents window shows each one as a tile, with Pause, Resume
+and Stop. `"execution": { "placement": "background" }` makes new sessions start there.
+
+A background session can also run several jobs at once in up to four **lanes**: separate displays driven by the same
+session (`lane: 2` on `open`, `see`, `click`, `type` and so on). Calls in different lanes run in parallel, for
+example a web search in one, a document in another.
+
+## The control panel
+
+`osseo panel` opens a page in your own browser, served only to your computer: which agents are running (pause,
+stop, or move one between your screen and the background), approvals waiting for you, every setting, your approval
+rules and the failures of the last week. Agents cannot open it, read its key or click in it.
 
 ## After the run
 
