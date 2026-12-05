@@ -3,7 +3,7 @@ import { request } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readRunState, readSessionRunState, takeSessionPlacementRequest, writeSessionRecord } from "@osseo/core";
+import { beginHandoff, readRunState, readSessionRunState, takeSessionPlacementRequest, writeSessionRecord } from "@osseo/core";
 import { createPanelServer } from "../panel/server.js";
 import { panelPage } from "../panel/page.js";
 import { SETTINGS, withPath } from "../panel/settings.js";
@@ -79,6 +79,17 @@ describe("control panel actions", () => {
     expect((await panel.post("/api/agent", { sessionId: "../x", action: "pause" })).status).toBe(400);
     await panel.post("/api/agent", { action: "stop" });
     expect((await readRunState(panel.home)).stop.requested).toBe(true);
+  });
+
+  it("says when the person's own step holds every agent, and ends it only when asked", async () => {
+    const panel = await startPanel();
+    await beginHandoff(panel.home, { kind: "captcha", message: "Solve the captcha" });
+    const read = async () => (JSON.parse((await panel.call("GET", "/api/state", { headers: { cookie: panel.cookie } })).body) as { runState: { takeover: boolean; handoff: { kind: string } | null } }).runState;
+    expect(await read()).toMatchObject({ takeover: true, handoff: { kind: "captcha" } });
+    await panel.post("/api/agent", { action: "resume" });
+    expect((await read()).takeover).toBe(true);
+    expect((await panel.post("/api/agent", { action: "end-takeover" })).status).toBe(200);
+    expect(await read()).toMatchObject({ takeover: false, handoff: null });
   });
 
   it("writes only known settings with allowed values, and a reset removes the key", async () => {

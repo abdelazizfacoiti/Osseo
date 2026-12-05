@@ -154,7 +154,7 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
   if (action === "start") {
     const asked = parsed.values.get("display");
     const displays = asked === undefined ? await recordedDisplays(agentHome, deps.displayLive) : [asked];
-    if (displays.length === 0) return fail("viewer start", "no_display: no background display is running (set execution.placement to background), or pass --display :N");
+    if (displays.length === 0) return fail("viewer start", "no_display: no agent is working in the background, so there is nothing to show yet. Move one there first (osseo panel, under Agents, or osseo placement background), or pass --display :N");
     const windows = (deps.platform ?? process.platform) === "win32";
     if (asked === undefined && !parsed.flags.has("separate")) {
       for (const display of displays) if (windows ? !HIDDEN_DESKTOP_NAME.test(display) : !isValidDisplay(display)) return fail("viewer start", windows ? "bad_display: the background desktop name is not one Osseo made" : "bad_display: use a value like :90");

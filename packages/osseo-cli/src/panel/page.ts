@@ -18,7 +18,7 @@ main{max-width:1080px;margin:0 auto;padding:18px 20px 60px;display:grid;gap:16px
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav a{color:var(--mute);text-decoration:none;padding:6px 10px;border-radius:8px;font-weight:550}
 nav a:hover{background:var(--card);color:var(--ink)}
-section{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+section{scroll-margin-top:74px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
 section h2{margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:8px}
 section h2 .count{font-size:12px;color:var(--mute);font-weight:500}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:650;background:var(--green-soft);color:var(--green)}
@@ -124,13 +124,20 @@ function stateChip(paused, stopped, waiting) {
 }
 function renderHeader() {
   var run = state.runState, box = document.getElementById("global");
-  box.replaceChildren(
-    run.stopped ? el("span", { cls: "chip red dot", text: "All agents stopped" }) : run.paused ? el("span", { cls: "chip amber dot", text: "All agents paused" }) : el("span", { cls: "chip dot", text: state.agents.length === 0 ? "Ready" : state.agents.length + " agent" + (state.agents.length === 1 ? "" : "s") + " connected" }),
+  var yours = null;
+  if (run.takeover || run.handoff) {
+    yours = el("span", { cls: "row" }, [
+      el("span", { cls: "chip amber dot", title: run.handoff && run.handoff.message || "", text: run.handoff ? "Agents are waiting: your step (" + run.handoff.kind + ")" : "You have control: agents are held" }),
+      el("button", { cls: "primary", text: "I'm done", onclick: function () { if (window.confirm("Let agents act again? Do this only when your own step is finished.")) post("/api/agent", { action: "end-takeover" }); } })
+    ]);
+  }
+  box.replaceChildren.apply(box, [yours,
+    run.stopped ? el("span", { cls: "chip red dot", text: "All agents stopped" }) : run.paused ? el("span", { cls: "chip amber dot", text: "All agents paused" }) : yours ? null : el("span", { cls: "chip dot", text: state.agents.length === 0 ? "Ready" : state.agents.length + " agent" + (state.agents.length === 1 ? "" : "s") + " connected" }),
     run.paused || run.stopped
       ? el("button", { cls: "primary", text: run.stopped ? "Clear stop" : "Resume all", onclick: function () { post("/api/agent", { action: "resume" }); } })
       : el("button", { text: "Pause all", onclick: function () { post("/api/agent", { action: "pause" }); } }),
     el("button", { cls: "danger solid", text: "Stop all", disabled: run.stopped, onclick: function () { post("/api/agent", { action: "stop" }); } })
-  );
+  ].filter(Boolean));
 }
 function renderWaiting() {
   var box = document.getElementById("waiting-list"), section = document.getElementById("waiting");
@@ -345,6 +352,7 @@ export function panelPage(nonce: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Osseo control panel</title>
+<link rel="icon" href="data:,">
 <style nonce="${nonce}">${STYLE}</style></head>
 <body>
 <div id="offline" class="offline">Osseo is not answering. Is the panel still running? Open it again with: osseo panel</div>

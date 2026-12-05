@@ -30,8 +30,7 @@ import {
   POLICY_ACTIONS,
   POLICY_DECISIONS,
   type NewPolicyRule,
-  type PolicyAction
-} from "@osseo/core";
+  type PolicyAction, endHandoff, endTakeover, readHandoff } from "@osseo/core";
 import { SETTINGS, acceptsValue, findSetting, readPath, withPath } from "./settings.js";
 
 /*
@@ -93,14 +92,15 @@ const text = (value: unknown, max = 160): string | undefined => typeof value ===
 
 export async function readPanelState(paths: PanelPaths): Promise<Json> {
   const { agentHome } = paths;
-  const [runState, sessions, tiles, confirmations, file, policy, failures] = await Promise.all([
+  const [runState, sessions, tiles, confirmations, file, policy, failures, handoff] = await Promise.all([
     readRunState(agentHome),
     listSessionRecords(agentHome),
     readTiles(agentHome),
     listConfirmations(agentHome).catch(() => []),
     readConfigFile(paths.configFile),
     loadPolicy(agentHome).catch((error: unknown) => ({ exists: true, path: policyFilePath(agentHome), rules: [], error: { message: error instanceof Error ? error.message : "unreadable", line: 0 } })),
-    readFailures(paths.failureLog, { since: new Date(Date.now() - 7 * 86_400_000).toISOString() }).catch(() => [])
+    readFailures(paths.failureLog, { since: new Date(Date.now() - 7 * 86_400_000).toISOString() }).catch(() => []),
+    readHandoff(agentHome)
   ]);
   const tileFor = (id: string): TileRecord | undefined => tiles.find((tile) => tile.sessionId === id);
   const agents = await Promise.all(sessions.map(async (session) => {
@@ -141,7 +141,8 @@ export async function readPanelState(paths: PanelPaths): Promise<Json> {
     runState: {
       stopped: runState.stop.requested, stopReason: runState.stop.reason ?? null,
       paused: runState.pause.requested, pauseReason: runState.pause.reason ?? null,
-      takeover: runState.takeover.requested
+      takeover: runState.takeover.requested,
+      handoff: handoff.active ? { kind: handoff.kind ?? "other", message: text(handoff.message, 300) ?? null } : null
     },
     agents,
     confirmations: confirmations.filter((record) => record.status === "pending").map((record) => ({
@@ -198,11 +199,17 @@ export async function agentAction(paths: PanelPaths, input: { action?: unknown; 
   }
   if (action === "pause") { await requestPause(agentHome, "Paused from the Osseo control panel"); return ok("Paused every agent."); }
   if (action === "stop") { await requestStop(agentHome, "Stopped from the Osseo control panel"); return ok("Stopped every agent."); }
+  if (action === "end-takeover") {
+    // The person says their own step (a login, a captcha) is finished: the same as `osseo agent resume --takeover`.
+    await endHandoff(agentHome);
+    await endTakeover(agentHome);
+    return ok("Agents may act again.");
+  }
   if (action === "resume") {
     const before = await readRunState(agentHome);
     if (before.pause.requested) await clearPause(agentHome);
     if (before.stop.requested) await clearStop(agentHome);
-    return ok(before.takeover.requested ? "Resumed. A takeover is still active: end it where it started." : "Resumed every agent.");
+    return ok(before.takeover.requested ? "Resumed. You still have control: press I'm done when your step is finished." : "Resumed every agent.");
   }
   return bad("unknown_action");
 }
