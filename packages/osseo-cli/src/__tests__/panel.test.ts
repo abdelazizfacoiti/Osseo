@@ -109,6 +109,11 @@ describe("control panel page and settings", () => {
     expect(page).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|eval\(/);
   });
 
+  it("serves a script that parses", () => {
+    const script = /<script nonce="N">([\s\S]*)<\/script>/.exec(panelPage("N"))![1]!;
+    expect(() => new Function(script)).not.toThrow();
+  });
+
   it("every setting has a default its own rule accepts, and resets drop empty groups", () => {
     for (const setting of SETTINGS) expect(setting.key).toMatch(/^[a-zA-Z.]+$/);
     expect(withPath({ overlay: { frame: true } }, "overlay.frame", undefined)).toEqual({});

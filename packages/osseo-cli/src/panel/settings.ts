@@ -7,14 +7,16 @@
 export type SettingKind =
   | { kind: "choice"; options: Array<{ value: string | boolean; label: string }> }
   | { kind: "toggle" }
-  | { kind: "number"; min: number; max: number; step?: number; unit?: string };
+  | { kind: "number"; min: number; max: number; step?: number; unit?: string }
+  | { kind: "text"; placeholder: string }
+  | { kind: "list"; placeholder: string };
 
 export interface SettingSpec {
   key: string;
   group: string;
   label: string;
   help: string;
-  defaultValue: string | number | boolean;
+  defaultValue: string | number | boolean | string[];
   /** When the change takes effect. */
   applies: "new_sessions" | "now";
   type: SettingKind;
@@ -24,7 +26,8 @@ export const SETTING_GROUPS = [
   { id: "where", title: "Where agents work" },
   { id: "screen", title: "On your screen" },
   { id: "approvals", title: "Approvals and attention" },
-  { id: "agent", title: "Agent tools" }
+  { id: "agent", title: "Agent tools" },
+  { id: "safety", title: "Safety" }
 ] as const;
 
 export const SETTINGS: SettingSpec[] = [
@@ -137,6 +140,51 @@ export const SETTINGS: SettingSpec[] = [
     key: "autoInstallDependencies", group: "agent", label: "Offer to install missing packages", applies: "new_sessions", defaultValue: true,
     help: "On first start, ask once (with a password prompt) to install desktop packages Osseo needs.",
     type: { kind: "toggle" }
+  },
+  {
+    key: "blockedApps", group: "safety", label: "Apps agents must never touch", applies: "new_sessions", defaultValue: [],
+    help: "App names separated by commas. Password managers are always blocked.",
+    type: { kind: "list", placeholder: "e.g. Signal, KeePassXC" }
+  },
+  {
+    key: "notifications.pushUrl", group: "approvals", label: "Notify an address when waiting", applies: "new_sessions", defaultValue: "",
+    help: "A web address of your own (for example an ntfy topic) that gets a short notice when an approval is waiting.",
+    type: { kind: "text", placeholder: "https://…" }
+  },
+  {
+    key: "overlay.theme", group: "screen", label: "Colours", applies: "new_sessions", defaultValue: "system",
+    help: "Light or dark cards, or follow the system.",
+    type: { kind: "choice", options: [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }] }
+  },
+  {
+    key: "overlay.density", group: "screen", label: "Card size", applies: "new_sessions", defaultValue: "normal",
+    help: "Compact cards take less room.",
+    type: { kind: "choice", options: [{ value: "normal", label: "Normal" }, { value: "compact", label: "Compact" }] }
+  },
+  {
+    key: "overlay.multiMonitor", group: "screen", label: "Screens that show it", applies: "new_sessions", defaultValue: "primary",
+    help: "Only the main screen, or every screen.",
+    type: { kind: "choice", options: [{ value: "primary", label: "Main screen" }, { value: "all", label: "All screens" }] }
+  },
+  {
+    key: "overlay.timeline", group: "screen", label: "History in the side panel", applies: "new_sessions", defaultValue: true,
+    help: "The newest-first list of what the agent did.",
+    type: { kind: "toggle" }
+  },
+  {
+    key: "overlay.persistent", group: "screen", label: "Cards stay until dismissed", applies: "new_sessions", defaultValue: true,
+    help: "Off: finished cards go away by themselves.",
+    type: { kind: "toggle" }
+  },
+  {
+    key: "overlay.windows", group: "screen", label: "Cards on Windows", applies: "new_sessions", defaultValue: false,
+    help: "Windows only: show the cards and their Pause and Stop buttons.",
+    type: { kind: "toggle" }
+  },
+  {
+    key: "speech.enabled", group: "agent", label: "Speech", applies: "new_sessions", defaultValue: true,
+    help: "Let agents speak short messages when a speech engine is installed.",
+    type: { kind: "toggle" }
   }
 ];
 
@@ -148,6 +196,8 @@ export function findSetting(key: string): SettingSpec | undefined {
 export function acceptsValue(setting: SettingSpec, value: unknown): boolean {
   const type = setting.type;
   if (type.kind === "toggle") return typeof value === "boolean";
+  if (type.kind === "text") return typeof value === "string" && value.length > 0 && value.length <= 500;
+  if (type.kind === "list") return Array.isArray(value) && value.length <= 100 && value.every((item) => typeof item === "string" && item.trim().length >= 2 && item.length <= 80);
   if (type.kind === "number") return typeof value === "number" && Number.isInteger(value) && value >= type.min && value <= type.max;
   return type.options.some((option) => option.value === value);
 }

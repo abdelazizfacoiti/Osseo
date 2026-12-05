@@ -7,6 +7,7 @@
 - **`osseo audit`:** a summary of what agents did, and an export of every action (CSV or JSON lines) for your own records.
 - **Easier to read:** `osseo doctor` now answers in a few lines (`--json` keeps every detail), and `osseo help` lists commands by what they are for.
 - **Fixed (Windows):** updating to a new build with the same version number no longer deletes the release in use; the old build stays for `osseo update --rollback`.
+- **Panel does everything day to day:** a Tools section (health check, self-test, connect your apps, agents window, tray, stop shortcut, background service, records with CSV download, workflows, schedules, memory, rollback), and more settings, including apps agents must never touch. The command line stays.
 - **Control panel:** `osseo panel` opens a local page in your browser to see running agents (pause, stop, move between screen and background), answer approvals, change settings and rules, and read recent failures. Agents cannot open or read it.
 - **Lanes:** a background session can drive up to four displays at once (`lane` 1-4), in parallel, on Linux and Windows.
 - **Background is per session:** ask an agent to work in the background and only that session moves; `osseo placement` sets where new sessions start. Browser logins persist in stable background profiles.

@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import path from "node:path";
+import { cliRunner } from "./actions.js";
 import { createPanelServer } from "./server.js";
 import type { PanelPaths } from "./state.js";
 
@@ -81,7 +82,7 @@ export async function panelCommand(args: string[], paths: PanelPaths & { cliEntr
       if (record?.pid === process.pid) await rm(recordPath(agentHome), { force: true });
       process.exit(0);
     };
-    const { listen } = createPanelServer({ ...paths, token, onIdle: () => { void shutdown(); } });
+    const { listen } = createPanelServer({ ...paths, token, run: cliRunner(paths.cliEntry, agentHome, paths.configFile), onIdle: () => { void shutdown(); } });
     const port = await listen(0);
     await mkdir(path.dirname(recordPath(agentHome)), { recursive: true, mode: 0o700 });
     await chmod(path.dirname(recordPath(agentHome)), 0o700).catch(() => undefined);

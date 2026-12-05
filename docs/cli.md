@@ -27,7 +27,7 @@ and need `--apply`.
 | `osseo policy list \| add \| remove` | Your approval rules (`~/.osseo/policy.toml`). |
 | `osseo shortcut install [--binding <keys>] [--apply]` | GNOME keyboard shortcut for Stop (default Ctrl+Shift+Alt+Esc). |
 | `osseo tray start \| stop \| status` | Tray icon with the state and Stop, Pause, Resume. |
-| `osseo panel [open] \| status \| stop` | Control panel in your browser: running agents (pause, stop, move to the background), waiting approvals, settings, rules and recent failures. |
+| `osseo panel [open] \| status \| stop` | Control panel in your browser: running agents (pause, stop, move to the background), waiting approvals, settings, rules and recent failures. Its Tools section runs the day-to-day commands too. |
 | `osseo placement [foreground \| background]` | Show or set where new sessions start. |
 | `osseo viewer start \| stop \| status` | One window showing every agent working in the background, with Pause, Resume and Stop. |
 | `osseo host status \| start \| stop \| restart` | The per-user host that all sessions share. |

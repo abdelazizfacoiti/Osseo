@@ -60,6 +60,13 @@ td,th{text-align:left;padding:7px 6px;border-top:1px solid var(--line);vertical-
 th{color:var(--mute);font-weight:600;border-top:0;font-size:12px}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 .addrule{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+details.group>summary{cursor:pointer;font-weight:650;padding:6px 0}
+.tool{border-top:1px solid var(--line);padding:9px 0;display:grid;gap:5px}
+.tool a{color:var(--blue)}
+textarea{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:6px 9px;min-width:230px}
+.tool select{max-width:280px}
+.out{margin:0;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:9px 11px;max-height:320px;overflow:auto;white-space:pre-wrap;font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
+.out.bad{border-color:var(--red)}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
 .toast.show{opacity:1} .toast.err{background:var(--red);color:#fff}
 .offline{display:none;background:var(--red-soft);color:var(--red);padding:8px 20px;text-align:center;font-weight:600}
@@ -185,6 +192,16 @@ function control(setting) {
     input.addEventListener("change", function () { var number = Number(input.value); if (Number.isInteger(number)) post("/api/setting", { key: setting.key, value: number }); });
     return el("span", { cls: "row" }, [input, type.unit ? el("span", { cls: "meta", text: type.unit }) : null]);
   }
+  if (type.kind === "text" || type.kind === "list") {
+    var shown = type.kind === "list" ? (setting.value || []).join(", ") : setting.value || "";
+    var field = el("input", { type: "text", value: shown, size: 28, placeholder: type.placeholder, "data-key": setting.key, "aria-label": setting.label });
+    field.addEventListener("change", function () {
+      var text = field.value.trim();
+      if (text === "") post("/api/setting", { key: setting.key, reset: true });
+      else post("/api/setting", { key: setting.key, value: type.kind === "list" ? text.split(",").map(function (item) { return item.trim(); }).filter(Boolean) : text });
+    });
+    return field;
+  }
   if (type.options.length <= 3) return el("div", { cls: "seg" }, type.options.map(function (option) {
     return el("button", { cls: option.value === setting.value ? "on" : "", text: option.label, onclick: function () { if (option.value !== setting.value) post("/api/setting", { key: setting.key, value: option.value }); } });
   }));
@@ -239,6 +256,64 @@ function renderHealth() {
     }))
   ]));
 }
+function toolCard(action) {
+  var inputs = {};
+  var fields = action.fields.map(function (field) {
+    var input = field.options
+      ? el("select", { "aria-label": field.label }, [el("option", { value: "", text: field.options.length ? field.label + "…" : "nothing yet" })].concat(field.options.map(function (option) { return el("option", { value: option.value, text: option.label }); })))
+      : field.lines ? el("textarea", { rows: 2, placeholder: field.label, "aria-label": field.label })
+      : el("input", { type: "text", placeholder: field.label, "aria-label": field.label });
+    inputs[field.name] = input;
+    return input;
+  });
+  var out = el("pre", { cls: "out" }); out.hidden = true;
+  var button = el("button", { cls: "small", text: "Run", "aria-label": action.label, onclick: function () {
+    if (action.confirm && !window.confirm(action.confirm)) return;
+    var values = {}; Object.keys(inputs).forEach(function (name) { values[name] = inputs[name].value; });
+    button.disabled = true; button.textContent = "Running…";
+    fetch("/api/run", { method: "POST", headers: { "content-type": "application/json", "x-osseo-panel": "1" }, body: JSON.stringify({ id: action.id, values: values }), credentials: "same-origin" })
+      .then(function (response) { return response.json(); })
+      .then(function (result) {
+        out.hidden = false;
+        out.className = "out" + (result.ok && result.succeeded ? "" : " bad");
+        out.textContent = result.ok ? "$ " + result.command + "\\n" + (result.output || "(done)") : result.error;
+        refresh(); loadTools(action.id);
+      })
+      .catch(function () { toast("The panel could not reach Osseo.", true); })
+      .then(function () { button.disabled = false; button.textContent = "Run"; });
+  } });
+  return el("div", { cls: "tool", "data-id": action.id }, [
+    el("div", { cls: "row" }, [el("b", { text: action.label }), el("span", { cls: "spacer" })].concat(fields, [button])),
+    action.help ? el("div", { cls: "meta", text: action.help }) : null,
+    out
+  ]);
+}
+function loadTools(ran) {
+  return fetch("/api/actions", { credentials: "same-origin" }).then(function (response) { return response.json(); }).then(function (value) {
+    var box = document.getElementById("tools-list");
+    if (ran) {
+      // Only the choice lists change (a new workflow, a forgotten lesson): keep the shown output where it is.
+      value.actions.forEach(function (action) {
+        var card = box.querySelector('[data-id="' + action.id + '"]');
+        if (!card) return;
+        var selects = card.querySelectorAll("select");
+        action.fields.filter(function (field) { return field.options; }).forEach(function (field, index) {
+          var select = selects[index], chosen = select.value;
+          select.replaceChildren.apply(select, [el("option", { value: "", text: field.options.length ? field.label + "…" : "nothing yet" })].concat(field.options.map(function (option) { return el("option", { value: option.value, text: option.label }); })));
+          select.value = chosen;
+        });
+      });
+      return;
+    }
+    var groups = [];
+    value.actions.forEach(function (action) { if (groups.indexOf(action.group) < 0) groups.push(action.group); });
+    box.replaceChildren.apply(box, groups.map(function (group) {
+      var cards = value.actions.filter(function (action) { return action.group === group; }).map(toolCard);
+      if (group === "Records") cards.unshift(el("div", { cls: "tool" }, [el("div", { cls: "row" }, [el("b", { text: "Download every action (CSV)" }), el("span", { cls: "spacer" }), el("a", { href: "/api/audit.csv?since=30d", download: "", text: "last 30 days" }), el("a", { href: "/api/audit.csv?since=365d", download: "", text: "last year" })])]));
+      return el("details", { cls: "group" }, [el("summary", { text: group })].concat(cards));
+    }));
+  }).catch(function () {});
+}
 function render() {
   renderHeader(); renderWaiting(); renderAgents(); renderSettings(); renderRules(); renderHealth();
 }
@@ -261,6 +336,7 @@ function buildRuleForm() {
   } }));
 }
 buildRuleForm();
+loadTools();
 refresh();
 setInterval(function () { if (!document.hidden && !busy) refresh(); }, 2000);
 `;
@@ -274,7 +350,7 @@ export function panelPage(nonce: string): string {
 <div id="offline" class="offline">Osseo is not answering. Is the panel still running? Open it again with: osseo panel</div>
 <header><div class="bar">
   <div class="brand">Osseo <small id="version"></small></div>
-  <nav><a href="#agents">Agents</a><a href="#settings">Settings</a><a href="#rules">Rules</a><a href="#health">Health</a></nav>
+  <nav><a href="#agents">Agents</a><a href="#settings">Settings</a><a href="#rules">Rules</a><a href="#tools">Tools</a><a href="#health">Health</a></nav>
   <div class="spacer"></div>
   <div class="row" id="global"></div>
 </div></header>
@@ -283,6 +359,7 @@ export function panelPage(nonce: string): string {
   <section id="agents"><h2>Agents <span class="count" id="agents-count"></span></h2><div class="agents" id="agents-list"></div></section>
   <section id="settings"><h2>Settings <span class="count">changes apply to agent sessions that start after them</span></h2><div class="settings" id="settings-list"></div></section>
   <section id="rules"><h2>Rules <span class="count">policy.toml · first match wins</span></h2><div id="rules-list"></div><div class="addrule" id="rule-form"></div></section>
+  <section id="tools"><h2>Tools <span class="count">everything the osseo command does day to day</span></h2><div class="settings" id="tools-list"></div></section>
   <section id="health"><h2>Health <span class="count">unexpected tool failures, last 7 days</span></h2><div id="health-list"></div></section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

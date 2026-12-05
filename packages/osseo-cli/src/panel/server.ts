@@ -1,6 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { auditCommand } from "../audit-cli.js";
+import { actionViews, buildArgs, panelActions, type CliRunner } from "./actions.js";
 import { panelPage } from "./page.js";
 import { agentAction, confirmationAction, policyAction, readPanelState, setSetting, type ActionResult, type PanelPaths } from "./state.js";
 
@@ -23,6 +28,8 @@ export interface PanelServerOptions extends PanelPaths {
   /** Exit after this long without a request (ms). */
   idleMs?: number;
   onIdle?: () => void;
+  /** Runs `osseo <args>` for the Tools section. Without it the section is read-only. */
+  run?: CliRunner;
 }
 
 const MAX_BODY = 16 * 1024;
@@ -83,6 +90,7 @@ export function createPanelServer(options: PanelServerOptions): { server: Server
     if (Date.now() - lastRequest > idleMs) options.onIdle?.();
   }, 30_000);
   idleTimer.unref();
+  let running = false;
 
   const server = createServer((request, response) => {
     void (async () => {
@@ -111,12 +119,40 @@ export function createPanelServer(options: PanelServerOptions): { server: Server
       if (!authed) return json(response, 401, { ok: false, error: "locked" });
 
       if (request.method === "GET" && url.pathname === "/api/state") return json(response, 200, await readPanelState(options));
+      if (request.method === "GET" && url.pathname === "/api/actions") return json(response, 200, { actions: actionViews(await panelActions(options.agentHome)) });
+      if (request.method === "GET" && url.pathname === "/api/audit.csv") {
+        const since = url.searchParams.get("since") ?? "30d";
+        if (!/^\d{1,4}[dhm]$/.test(since)) return json(response, 400, { ok: false, error: "since" });
+        const directory = await mkdtemp(path.join(os.tmpdir(), "osseo-audit-"));
+        try {
+          const file = path.join(directory, "actions.csv");
+          const written = await auditCommand(["export", "--out", file, "--since", since], options.agentHome);
+          if (!written.ok) return json(response, 500, { ok: false, error: written.error });
+          return send(response, 200, await readFile(file, "utf8"), "text/csv; charset=utf-8", { "content-disposition": `attachment; filename="osseo-actions-${since}.csv"` });
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
       if (request.method !== "POST") return json(response, 405, { ok: false, error: "method" });
       const origin = request.headers.origin;
       if (origin !== undefined && origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`) return json(response, 403, { ok: false, error: "origin" });
       if (request.headers["x-osseo-panel"] !== "1" || !(request.headers["content-type"] ?? "").startsWith("application/json")) return json(response, 403, { ok: false, error: "header" });
       const body = await readBody(request);
       if (body === undefined) return json(response, 400, { ok: false, error: "body" });
+      if (url.pathname === "/api/run") {
+        const action = (await panelActions(options.agentHome)).find((entry) => entry.id === body.id);
+        if (action === undefined || options.run === undefined) return json(response, 404, { ok: false, error: "unknown_action" });
+        const built = buildArgs(action, body.values);
+        if ("error" in built) return json(response, 400, { ok: false, error: built.error });
+        if (running) return json(response, 409, { ok: false, error: "Another command is still running." });
+        running = true;
+        try {
+          const outcome = await options.run(built.args);
+          return json(response, 200, { ok: true, succeeded: outcome.ok, output: outcome.output, command: `osseo ${built.args.join(" ")}` });
+        } finally {
+          running = false;
+        }
+      }
       let result: ActionResult;
       if (url.pathname === "/api/setting") result = await setSetting(options, body.key, body.value, body.reset);
       else if (url.pathname === "/api/agent") result = await agentAction(options, body);
