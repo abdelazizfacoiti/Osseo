@@ -107,5 +107,11 @@ decision = "ask"
 ```
 
 This limits what an agent does. It does not stop a person who controls the machine from installing something else.
-Make the file writable by administrators only.
+Make the file writable by administrators only. On Windows any user may create a new folder under `C:\ProgramData`,
+so create `C:\ProgramData\Osseo` yourself from an elevated prompt when you deploy, even if you add the file later:
+
+```powershell
+New-Item -ItemType Directory C:\ProgramData\Osseo
+icacls C:\ProgramData\Osseo /inheritance:r /grant "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"
+```
 

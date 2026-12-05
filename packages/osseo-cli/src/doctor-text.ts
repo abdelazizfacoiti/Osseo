@@ -26,6 +26,9 @@ export function doctorText(report: Report): string {
   if (dependencies.length > 0) {
     lines.push(row(needed.length === 0, "Packages", missing.length === 0 ? "all installed" : `missing: ${missing.map((entry) => `${String(entry.name)} (${String(entry.impact)})`).join(", ")}. Run: osseo setup deps --apply`));
   }
+  // Limits of a platform that works are notes, not warnings.
+  const notes = desktop.control === "full" && Array.isArray(desktop.guidance) ? desktop.guidance.map(String) : [];
+  if (notes.length > 0) lines.push("", ...notes.map((note) => `Note: ${note}`));
   lines.push("", failed.length === 0 && needed.length === 0 && report.config === "valid" ? "Ready. To prove it end to end: osseo selftest" : "Fix the lines marked FIX, then run osseo doctor again.", "All details: osseo doctor --json");
   return lines.join("\n");
 }

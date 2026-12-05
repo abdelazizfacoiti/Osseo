@@ -10,6 +10,10 @@ describe("doctor in words", () => {
     expect(text).not.toContain("FIX");
   });
 
+  it("shows the limits of a working platform as notes", () => {
+    expect(doctorText({ ...healthy, desktopPlatform: { control: "full", session: "native-windows", guidance: ["UAC prompts cannot be automated."] } })).toContain("Note: UAC prompts cannot be automated.");
+  });
+
   it("names what to fix and how", () => {
     const text = doctorText({ ...healthy, checks: { mcpHandshake: false }, desktopDependencies: [{ name: "scrot", required: true, installed: false, impact: "screenshots" }] });
     expect(text).toContain("failed: the server answers");

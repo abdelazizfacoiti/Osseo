@@ -844,7 +844,7 @@ async function main(): Promise<number> {
   try {
     if (top === undefined) result = { ok: true, command: "help", data: TOP_HELP };
     else if (top === "version") result = { ok: true, command: "version", data: { version: OSSEO_VERSION, platform: process.platform, architecture: process.arch } };
-    else if (top === "doctor") { result = await doctor(); if (!json) { const text = doctorText(result.data as Json); result = { ...result, data: text, ...(result.ok ? {} : { error: `${result.error ?? "settings are not valid"}\n${text}` }) }; } }
+    else if (top === "doctor") { result = await doctor(); if (!json) { const report = result.data as Json; const text = doctorText(report); const platform = report.desktopPlatform as { control?: string; guidance?: string[] } | undefined; if (platform?.control === "full") result = { ...result, warnings: (result.warnings ?? []).filter((warning) => !platform.guidance?.includes(warning)) }; result = { ...result, data: text, ...(result.ok ? {} : { error: `${result.error ?? "settings are not valid"}\n${text}` }) }; } }
     else if (top === "setup") result = sub === "deps" ? await setupDeps(args) : sub === "guide" ? await setupGuide(args) : await setup(args);
     else if (top === "start") result = await start(args);
     else if (top === "stop") result = await stop();
