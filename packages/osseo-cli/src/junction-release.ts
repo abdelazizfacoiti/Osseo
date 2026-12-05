@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, symlink, unlink, rmdir } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, unlink, rmdir } from "node:fs/promises";
 import path from "node:path";
 import type { InstallLayout } from "./install-layout.js";
 
@@ -60,28 +60,45 @@ export interface ActivateResult {
   previousVersion?: string;
 }
 
-/** Moves `staged` to releases/<version>, makes `current` a link to it and `current.previous` a link to the old release. */
+/** The release folder a link points to, or undefined when it is not a link or its target is gone. */
+async function linkTarget(link: string): Promise<string | undefined> {
+  return await isLink(link) ? await realpath(link).catch(() => undefined) : undefined;
+}
+
+/**
+ * releases/<version>, or releases/<version>.2, .3 ... A new build may carry the same version number as one that is
+ * installed: the folder a link points to is in use and is never removed or written over.
+ */
+async function releaseFolder(layout: InstallLayout, version: string, inUse: ReadonlySet<string>): Promise<string> {
+  for (let attempt = 1; attempt <= 100; attempt += 1) {
+    const candidate = path.join(layout.releases, attempt === 1 ? version : `${version}.${attempt}`);
+    if (!(await exists(candidate))) return candidate;
+    if (inUse.has(await realpath(candidate))) continue;
+    try {
+      await rm(candidate, { recursive: true, force: true });
+      return candidate;
+    } catch { /* Held open by a running process: take the next name. */ }
+  }
+  throw new Error("release_replace_failed");
+}
+
+/** Moves `staged` into releases, makes `current` a link to it and `current.previous` a link to the old release. */
 export async function activateJunctionRelease(layout: InstallLayout, staged: string, version: string): Promise<ActivateResult> {
   if (!VERSION.test(version)) throw new Error("release_version_invalid");
-  const destination = path.join(layout.releases, version);
   await mkdir(layout.releases, { recursive: true });
-  const oldVersion = await releaseVersion(layout.current);
   const currentWasLink = await isLink(layout.current);
-  if (await exists(destination)) {
-    try {
-      await rm(destination, { recursive: true, force: true });
-    } catch {
-      throw new Error("release_replace_failed");
-    }
-  }
+  const oldDirectory = await linkTarget(layout.current);
+  const olderDirectory = await linkTarget(layout.previous);
+  const inUse = new Set([oldDirectory, olderDirectory].filter((value): value is string => value !== undefined));
+  const destination = await releaseFolder(layout, version, inUse);
   await moveDirectory(staged, destination);
 
-  const keepOld = oldVersion !== undefined && oldVersion !== version && (await exists(path.join(layout.releases, oldVersion)));
+  const keepOld = oldDirectory !== undefined && await releaseVersion(oldDirectory) !== undefined;
   if (currentWasLink) {
     if (keepOld) {
       await removeLink(layout.previous);
       await rm(layout.previous, { recursive: true, force: true });
-      await makeLink(path.join(layout.releases, oldVersion), layout.previous);
+      await makeLink(oldDirectory, layout.previous);
     }
     await removeLink(layout.current);
   } else if (await exists(layout.current)) {
@@ -93,17 +110,17 @@ export async function activateJunctionRelease(layout: InstallLayout, staged: str
   try {
     await makeLink(destination, layout.current);
   } catch (error) {
-    if (keepOld) await makeLink(path.join(layout.releases, oldVersion), layout.current).catch(() => undefined);
+    if (keepOld) await makeLink(oldDirectory, layout.current).catch(() => undefined);
     throw error;
   }
 
   // Drop releases that are neither current nor previous. A folder that is in use stays; that is not an error.
-  const keep = new Set<string>([version]);
-  const previousVersion = await releaseVersion(layout.previous);
-  if (previousVersion !== undefined) keep.add(previousVersion);
+  const keep = new Set([await linkTarget(layout.current), await linkTarget(layout.previous)]);
   for (const name of await readdir(layout.releases).catch(() => [] as string[])) {
-    if (!keep.has(name)) await rm(path.join(layout.releases, name), { recursive: true, force: true }).catch(() => undefined);
+    const folder = path.join(layout.releases, name);
+    if (!keep.has(await realpath(folder).catch(() => folder))) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
+  const previousVersion = await releaseVersion(layout.previous);
   return { version, ...(previousVersion === undefined ? {} : { previousVersion }) };
 }
 
@@ -112,13 +129,12 @@ export async function rollbackJunctionRelease(layout: InstallLayout): Promise<{ 
   const previousVersion = await releaseVersion(layout.previous);
   if (previousVersion === undefined) throw new Error("previous_release_missing");
   const currentVersion = await releaseVersion(layout.current);
-  const previousDirectory = path.join(layout.releases, previousVersion);
-  if (!(await exists(previousDirectory))) throw new Error("previous_release_missing");
+  const previousDirectory = await linkTarget(layout.previous);
+  if (previousDirectory === undefined) throw new Error("previous_release_missing");
+  const currentDirectory = await linkTarget(layout.current);
   await removeLink(layout.current);
   await makeLink(previousDirectory, layout.current);
   await removeLink(layout.previous);
-  if (currentVersion !== undefined && (await exists(path.join(layout.releases, currentVersion)))) {
-    await makeLink(path.join(layout.releases, currentVersion), layout.previous);
-  }
+  if (currentDirectory !== undefined) await makeLink(currentDirectory, layout.previous);
   return { version: previousVersion, ...(currentVersion === undefined ? {} : { previousVersion: currentVersion }) };
 }
