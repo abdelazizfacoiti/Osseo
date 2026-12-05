@@ -133,7 +133,7 @@ export async function readPanelState(paths: PanelPaths): Promise<Json> {
     return { ...setting, value: value === undefined ? setting.defaultValue : value, isDefault: value === undefined };
   });
   const policyView = "rules" in policy
-    ? { exists: policy.exists, rules: policy.rules.map((rule) => ({ line: rule.line, decision: rule.decision, action: rule.action, app: rule.app ?? null, site: rule.site ?? null, note: rule.note ?? null })), error: policy.error === undefined ? null : { message: text(policy.error.message, 300), line: policy.error.line } }
+    ? { exists: policy.exists, rules: policy.rules.map((rule) => ({ line: rule.line, decision: rule.decision, action: rule.action, app: rule.app ?? null, site: rule.site ?? null, note: rule.note ?? null, managed: "managed" in rule && rule.managed === true })), managedPath: "managed" in policy ? policy.managed?.path ?? null : null, managedError: "managed" in policy && policy.managed?.error !== undefined ? text(policy.managed.error.message, 300) : null, error: policy.error === undefined ? null : { message: text(policy.error.message, 300), line: policy.error.line } }
     : { exists: false, rules: [], error: null };
   return {
     version: OSSEO_VERSION,

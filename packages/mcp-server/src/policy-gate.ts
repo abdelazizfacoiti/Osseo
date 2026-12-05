@@ -134,7 +134,7 @@ export async function applyFilePolicy(
   if (outcome.source !== "policy_rule" || outcome.decision === undefined) return { effect, source, allowedByRule: false, policyTarget };
 
   const note = outcome.note === undefined ? undefined : summarizeForLog(outcome.note);
-  const where = `policy.toml line ${outcome.line ?? "?"}${note === undefined ? "" : ` (${note})`}`;
+  const where = `${outcome.managed === true ? "the administrator's policy" : "policy.toml"} line ${outcome.line ?? "?"}${note === undefined ? "" : ` (${note})`}`;
   if (outcome.decision === "never") {
     return {
       effect: { ...effect, blocked: true, blockedCode: "policy_never", reasons: [`Refused by ${where}.`, ...(effect.reasons ?? [])] },

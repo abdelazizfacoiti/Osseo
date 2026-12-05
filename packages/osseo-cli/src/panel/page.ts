@@ -217,10 +217,11 @@ function renderRules() {
       el("td", { text: rule.action }),
       el("td", { cls: "mono", text: (rule.app ? "app " + rule.app.join(", ") : "") + (rule.site ? (rule.app ? " · " : "") + "site " + rule.site.join(", ") : "") || "everywhere" }),
       el("td", { cls: "meta", text: rule.note || "" }),
-      el("td", {}, [el("button", { cls: "small danger", text: "Remove", onclick: function () { post("/api/policy", { op: "remove", line: rule.line }); } })])
+      el("td", {}, [rule.managed ? el("span", { cls: "meta", text: "set by your administrator" }) : el("button", { cls: "small danger", text: "Remove", onclick: function () { post("/api/policy", { op: "remove", line: rule.line }); } })])
     ]);
   });
   var children = [];
+  if (policy.managedError) children.push(el("div", { cls: "waiting", text: "The administrator's policy (" + policy.managedPath + ") has an error: " + policy.managedError + ". Until it is fixed its last good rules apply, or everything is refused." }));
   if (policy.error) children.push(el("div", { cls: "waiting", text: "policy.toml has an error (line " + policy.error.line + "): " + policy.error.message + ". The last good rules stay in use." }));
   children.push(rows.length
     ? el("table", {}, [el("thead", {}, [el("tr", {}, ["Decision", "Action", "Where", "Note", ""].map(function (title) { return el("th", { text: title }); }))]), el("tbody", {}, rows)])

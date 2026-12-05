@@ -80,3 +80,32 @@ page.
 
 See [SECURITY.md](../SECURITY.md). Please report any way to run a consequential action without the approval you gave,
 to press a control on your behalf, or to get a secret into a log.
+
+## Rules for a whole machine (administrators)
+
+An administrator can put rules in a machine-wide file with the same format as `policy.toml`:
+
+| System | File |
+|---|---|
+| Linux | `/etc/osseo/policy.toml` |
+| Windows | `C:\ProgramData\Osseo\policy.toml` |
+
+These rules may only be `ask` or `never`. For each action the stricter of the administrator's first matching rule
+and the person's decides, so neither a personal rule nor "Always allow here" loosens it. If the file cannot be read
+or holds an `allow` rule, its last good rules apply, or else everything is refused until it is fixed.
+`osseo policy list` and the control panel show them, and the audit log records `managed_rule:<line>`.
+
+```toml
+[[rule]]
+action = "pay"
+decision = "never"
+note = "payments are done by people"
+
+[[rule]]
+action = "send"
+decision = "ask"
+```
+
+This limits what an agent does. It does not stop a person who controls the machine from installing something else.
+Make the file writable by administrators only.
+
