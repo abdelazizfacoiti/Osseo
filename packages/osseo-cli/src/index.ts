@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSessionRunState, requestSessionFlag, clearSessionFlag, readSha256Sidecar, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
 import { probeWindowsDesktop } from "@osseo/os-windows";
 import { renderTaskHtml, renderTaskMarkdown } from "./task-export.js";
-import { COMMAND_USAGE, TOP_USAGE, wantsHelp } from "./help.js";
+import { helpFor, TOP_HELP, wantsHelp } from "./help.js";
+import { doctorText } from "./doctor-text.js";
 import { attentionCli } from "./attention.js";
 import { parseFlags } from "./flags.js";
 import { policyCommand } from "./policy.js";
@@ -836,15 +837,14 @@ async function scheduleCommand(sub: string | undefined, args: ReturnType<typeof 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   if (wantsHelp(argv)) {
-    const command = argv.find((item) => !item.startsWith("-") && item !== "help");
-    process.stdout.write(`${command !== undefined && COMMAND_USAGE[command] !== undefined ? `usage: ${COMMAND_USAGE[command]}` : `usage: ${TOP_USAGE}`}\n`);
+    process.stdout.write(`${helpFor(argv)}\n`);
     return 0;
   }
   const args = parseFlags(argv); const json = args.flags.has("json"); const [top, sub] = args.positional; let result: Output;
   try {
-    if (top === undefined) result = { ok: true, command: "help", data: TOP_USAGE };
+    if (top === undefined) result = { ok: true, command: "help", data: TOP_HELP };
     else if (top === "version") result = { ok: true, command: "version", data: { version: OSSEO_VERSION, platform: process.platform, architecture: process.arch } };
-    else if (top === "doctor") result = await doctor();
+    else if (top === "doctor") { result = await doctor(); if (!json) { const text = doctorText(result.data as Json); result = { ...result, data: text, ...(result.ok ? {} : { error: `${result.error ?? "settings are not valid"}\n${text}` }) }; } }
     else if (top === "setup") result = sub === "deps" ? await setupDeps(args) : sub === "guide" ? await setupGuide(args) : await setup(args);
     else if (top === "start") result = await start(args);
     else if (top === "stop") result = await stop();

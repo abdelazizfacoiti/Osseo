@@ -6,6 +6,29 @@
 
 export const TOP_USAGE = "osseo panel|version|doctor|setup|start|stop|status|task|confirmations|confirm|deny|agent|attention|workflow|schedule|memory|policy|replay|viewer|tray|portal|journal|audit|failures|host|shortcut|selftest|capabilities|permissions|sessions|overlay|integrations|placement|config|update|uninstall|help";
 
+/** What a person sees first: the commands they are likely to want, by what they are for. */
+export const TOP_HELP = `usage: ${TOP_USAGE}
+
+Start here
+  setup guide      first run: check this computer, test it, connect your agents
+  doctor           is everything working?
+  panel            control panel in your browser: agents, approvals, settings, rules
+  integrations     connect an agent client: integrations <client> add --apply
+
+While an agent works
+  agent pause | stop | resume
+  confirmations    what is waiting for you; then confirm <id> or deny <id>
+  placement        your screen (foreground) or hidden (background)
+  viewer start     watch background agents
+
+Rules and records
+  policy           what needs your approval, and what is never allowed
+  audit            what agents did; export it as CSV
+  replay           one session as a page
+  failures         what went wrong, grouped
+
+Details of one command: osseo help <command>`;
+
 export const COMMAND_USAGE: Record<string, string> = {
   version: "osseo version",
   doctor: "osseo doctor [--json]",
@@ -54,5 +77,5 @@ export function wantsHelp(argv: readonly string[]): boolean {
 /** The usage line for an argv that asked for help: the named command, or the full list. */
 export function helpFor(argv: readonly string[]): string {
   const command = argv.find((item) => !item.startsWith("-") && item !== "help");
-  return `usage: ${command !== undefined && COMMAND_USAGE[command] !== undefined ? COMMAND_USAGE[command] : TOP_USAGE}`;
+  return command !== undefined && COMMAND_USAGE[command] !== undefined ? `usage: ${COMMAND_USAGE[command]}` : TOP_HELP;
 }
