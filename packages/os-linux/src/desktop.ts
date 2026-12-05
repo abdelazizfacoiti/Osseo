@@ -1140,7 +1140,13 @@ async function activateWindowById(
   // Without a window manager there is nothing to activate through; give the window X input focus directly.
   await runDesktopCommand(xdotoolPath, ["windowfocus", targetId], context).catch(() => undefined);
   await runDesktopCommand(xdotoolPath, ["windowraise", targetId], context).catch(() => undefined);
-  if ((await readActiveWindowId(xdotoolPath, context)) === targetId) {
+  // X applies the focus change asynchronously: read it back a few times before calling it a failure.
+  let focusedNow = false;
+  for (let attempt = 0; attempt < 6 && !focusedNow; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 50));
+    focusedNow = (await readActiveWindowId(xdotoolPath, context)) === targetId;
+  }
+  if (focusedNow) {
     return {
       focused: true,
       backend: "xdotool",

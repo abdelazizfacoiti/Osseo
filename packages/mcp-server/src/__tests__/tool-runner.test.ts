@@ -125,6 +125,11 @@ describe("governed tool runner", () => {
     expect(result.error?.code).toBe("invalid_input");
     expect(handler).not.toHaveBeenCalled();
     expect(logs.at(-1)?.errorCode).toBe("invalid_input");
+    // Names the field and the rule, never the value, so the failure log says what went wrong.
+    expect(result.observations[0]).toMatch(/^No action was executed\. Not accepted: value: too_small\.$/);
+    const extra = await runTool(writeTool(handler), { value: "ok", seconds: "secret-ish" }, makeContext(home, logs));
+    expect(extra.observations[0]).toContain("unrecognized_keys seconds");
+    expect(extra.observations[0]).not.toContain("secret-ish");
   });
 
   it("writes unexpected failures to the development log, redacted, and skips expected refusals", async () => {

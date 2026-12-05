@@ -286,6 +286,17 @@ function schemaIssues(error: { issues?: Array<{ path?: Array<string | number>; m
   }));
 }
 
+/** "timeoutMs: too_big; n: invalid_type" — the paths and zod codes of the first issues, without any value. */
+function issueWords(error: { issues?: Array<{ path?: Array<string | number>; code?: string; keys?: unknown }> }): string {
+  const clean = (value: string, max: number): string => value.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, max);
+  const words = (error.issues ?? []).slice(0, 4).map((issue) => {
+    const where = clean((issue.path ?? []).map((entry) => String(entry)).join("."), 60);
+    const keys = Array.isArray(issue.keys) ? ` ${issue.keys.slice(0, 4).map((key) => clean(String(key), 30)).join(",")}` : "";
+    return `${where === "" ? "(input)" : where}: ${clean(String(issue.code ?? "invalid"), 40)}${keys}`;
+  });
+  return words.length === 0 ? "input" : words.join("; ");
+}
+
 function resolveRisk(effect: ToolPreviewEffect | undefined, fallback: RiskLevel): RiskLevel {
   return effect?.riskLevel ?? fallback;
 }
@@ -453,15 +464,17 @@ async function executeGoverned(
     const parsed = tool.inputSchema.safeParse(parseInput);
     if (parsed.success !== true) {
       audit.inputSummary = "Invalid tool input";
+      const issues = schemaIssues(parsed.error);
       return toolFailure({
         tool: tool.name,
         riskLevel: tool.riskLevel,
         error: {
           code: "invalid_input",
           message: "Tool input failed schema validation.",
-          details: { issues: schemaIssues(parsed.error) }
+          details: { issues }
         },
-        observations: ["No action was executed."]
+        // Field names and the rule broken, never the values: this line also goes to the failure log (hint).
+        observations: [`No action was executed. Not accepted: ${issueWords(parsed.error)}.`]
       });
     }
     parsedInput = parsed.data;

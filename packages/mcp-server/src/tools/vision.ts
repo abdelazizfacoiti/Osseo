@@ -112,6 +112,13 @@ async function analyze(input: Base, context: OsseoMcpContext, mode: "ocr" | "lay
  * Fresh full-screen OCR matched against a query, in absolute screen coordinates. Read-only:
  * it never clicks or types. desktop.click uses it as the label fallback when AT-SPI has no match.
  */
+const HALT_CODES = new Set(["pause_requested", "emergency_stop_requested", "human_takeover_active"]);
+
+function sameWindow(window: DesktopWindowContext): DesktopWindowContext {
+  const { title: _title, ...rest } = window;
+  return rest.windowId === undefined && rest.pid === undefined ? window : rest;
+}
+
 /** OCR results by the picture's content: the same pixels are never read twice within a minute. */
 const OCR_CACHE = new Map<string, { at: number; data: VisionGroundingResult }>();
 const OCR_CACHE_MS = 60_000;
@@ -142,7 +149,12 @@ export async function findScreenTextMatches(
   if (screenshotTool !== undefined) {
     const captureResult = await runTool(screenshotTool, { outputDir: path.join(context.config.osseoDir, "screenshots"), filename, format: "png", ...(region === undefined ? {} : { region }) }, context);
     const captureData = captureResult.data as { path?: unknown } | null;
-    if (!captureResult.ok || typeof captureData?.path !== "string") return toolFailure({ tool: "vision.find_text_on_screen", riskLevel: "low", error: { code: "screen_capture_failed", message: captureResult.error?.message ?? "Fresh screen capture failed." }, observations: [captureResult.error?.code ?? "screen_capture_failed"] });
+    if (!captureResult.ok || typeof captureData?.path !== "string") {
+      // A pause, stop or takeover is the operator's doing: pass it on as itself, not as a capture failure.
+      const code = captureResult.error?.code;
+      if (code !== undefined && HALT_CODES.has(code)) return toolFailure({ tool: "vision.find_text_on_screen", riskLevel: "low", error: { code, message: captureResult.error?.message ?? "Execution is halted by the operator." }, observations: [code] });
+      return toolFailure({ tool: "vision.find_text_on_screen", riskLevel: "low", error: { code: "screen_capture_failed", message: captureResult.error?.message ?? "Fresh screen capture failed." }, observations: [code ?? "screen_capture_failed"] });
+    }
     capturePath = captureData.path;
   } else {
     const screenshotPath = path.join(context.config.osseoDir, "screenshots", filename);
@@ -160,7 +172,8 @@ export async function findScreenTextMatches(
   const cached = cacheKey === undefined ? undefined : OCR_CACHE.get(cacheKey);
   const data = cached !== undefined && Date.now() - cached.at < OCR_CACHE_MS
     ? cached.data
-    : await analyze({ imagePath: capturePath, activeWindow: current.activeWindow }, context);
+    // Same window, by id and process: its title may change while it loads, which is not another window.
+    : await analyze({ imagePath: capturePath, activeWindow: sameWindow(current.activeWindow) }, context);
   if (!data.supported) return failure("vision.find_text_on_screen", data);
   if (cacheKey !== undefined && cached === undefined) {
     if (OCR_CACHE.size > 20) OCR_CACHE.delete(OCR_CACHE.keys().next().value as string);

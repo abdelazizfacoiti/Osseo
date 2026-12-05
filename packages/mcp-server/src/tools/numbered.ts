@@ -292,7 +292,7 @@ const statusInput = z.object({ placement: z.enum(["foreground", "background"]).o
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Whether text shows up as a window title or as a named element in the active window. */
-async function textPresent(context: OsseoMcpContext, text: string): Promise<boolean> {
+async function textPresent(context: OsseoMcpContext, text: string): Promise<boolean | { halted: ToolResult<unknown> }> {
   const needle = text.toLowerCase();
   const listed = await context.linux.listWindows({ limit: 100, includeTitles: true }).catch(() => undefined);
   if (listed?.windows.some((window) => (window.title ?? "").toLowerCase().includes(needle)) === true) return true;
@@ -302,6 +302,8 @@ async function textPresent(context: OsseoMcpContext, text: string): Promise<bool
   if (found?.supported === true && found.candidates.length > 0) return true;
   // Some controls do not expose their text to accessibility (a GTK 4 search box, a canvas): read the screen too.
   const read = await callGoverned(context, "vision.find_text_on_screen", { query: text }).catch(() => undefined);
+  const code = read?.error?.code;
+  if (code === "pause_requested" || code === "emergency_stop_requested" || code === "human_takeover_active") return { halted: read! };
   const matches = (read?.data as { matches?: unknown[] } | undefined)?.matches;
   return read?.ok === true && Array.isArray(matches) && matches.length > 0;
 }
@@ -549,6 +551,11 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       const started = Date.now();
       for (;;) {
         const present = await textPresent(context, subject);
+        if (typeof present === "object") {
+          // Paused or stopped while waiting: say so now instead of running on to a timeout.
+          const halted = present.halted;
+          return toolFailure({ tool: "wait", riskLevel: "low", error: { code: halted.error!.code, message: halted.error!.message }, observations: ["The wait ended because the person paused or stopped the agent."] });
+        }
         if (present === wantPresent) {
           return toolSuccess({ tool: "wait", riskLevel: "low", data: { matched: true, elapsedMs: Date.now() - started }, observations: [`Condition met after ${Date.now() - started} ms.`] });
         }

@@ -379,3 +379,14 @@ describe("key sequence", () => {
     expect(tool.inputSchema.safeParse({ keys: "a", sequence: ["b"] }).success).toBe(false);
   });
 });
+
+describe("wait", () => {
+  it("ends at once with the pause when the person pauses during a text wait", async () => {
+    reply = (name) => name === "vision.find_text_on_screen" ? { ok: false, data: null, error: { code: "pause_requested", message: "Paused by the person." } } : {};
+    const started = Date.now();
+    const result = await call("wait", { text: "Done", timeoutMs: 5000 });
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe("pause_requested");
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+});
