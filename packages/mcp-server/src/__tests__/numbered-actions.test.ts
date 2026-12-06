@@ -84,6 +84,14 @@ describe("x,y are pixels of the picture see returned", () => {
     expect(calls.length).toBe(0);
   });
 
+  it("refuses picture pixels when another window is active than the pictured one", async () => {
+    const view = rememberView({ windowKey: "other-window", source: "ocr", targets: new Map() });
+    setPicture(view.id, { scale: 0.5, origin: { x: 100, y: 50 } });
+    const result = await call("click", { x: 100, y: 40 });
+    expect(result).toMatchObject({ ok: false, error: { code: "view_stale" } });
+    expect(calls.length).toBe(0);
+  });
+
   it("scroll and drag map the same way", async () => {
     withPicture();
     await call("scroll", { x: 100, y: 40, direction: "down" });

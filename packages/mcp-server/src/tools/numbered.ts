@@ -8,7 +8,7 @@ import { recordNumbered } from "../journal.js";
 import { observeStructure } from "../see-diff.js";
 import { sameBounds } from "../screenshot-registry.js";
 import { viewScope } from "../view-scope.js";
-import { lookupTarget, viewForWindow, type SeenView, type TargetLookup, type ViewTarget } from "../view-registry.js";
+import { lookupTarget, recallView, viewForWindow, type SeenView, type TargetLookup, type ViewTarget } from "../view-registry.js";
 import { browserIsTarget, currentWindowBounds } from "./see.js";
 import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
 
@@ -143,7 +143,13 @@ async function toScreenPoint(context: OsseoMcpContext, windowId: string | undefi
   if (space === "screen" || windowId === undefined) return { ok: true, x, y };
   const view = viewForWindow(windowId, Date.now(), viewScope(context));
   const picture = view?.picture;
-  if (view === undefined || picture === undefined) return { ok: true, x, y };
+  if (view === undefined || picture === undefined) {
+    // The newest picture shows another window (focus changed since see): its pixels must not become screen pixels.
+    if (recallView(undefined, Date.now(), viewScope(context))?.picture !== undefined) {
+      return { ok: false, message: "Another window is active than the one in the last picture, so a position read from it would land elsewhere. Focus that window or call see again (or pass space: \"screen\" for screen pixels)." };
+    }
+    return { ok: true, x, y };
+  }
   const now = await currentWindowBounds(context, windowId);
   if (view.windowBounds === undefined || now === undefined || !sameBounds(view.windowBounds, now)) {
     return { ok: false, message: "The window moved or resized since the last picture, so a position read from it would land elsewhere. Call see again (or pass space: \"screen\" for screen pixels)." };
