@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** cards (with Pause and Stop) could stay gone until Osseo was restarted, once the card process had died twice, for example in a desktop crash. It is now started again after a minute.
 - **Fixed:** `click`, `scroll` and `drag` with `x,y` read from a picture are refused when another window has taken focus since; before, they were used as screen pixels and landed elsewhere.
 - **Administrator policy:** a machine-wide `policy.toml` (`/etc/osseo/` or `C:\\ProgramData\\Osseo\\`) with `ask`/`never` rules that users and agents cannot loosen.
 - **Screenshots no longer pile up:** captures used only to read text are deleted at once, and captures Osseo named itself are removed after 7 days (`screenshots.retentionDays`, `0` keeps them). Files you named are never touched.
