@@ -77,6 +77,9 @@ try {
     pad = (await call("windows")).data?.windows?.find((window) => /notepad/i.test(window.title ?? ""));
   }
   check("windows lists the app's window", pad !== undefined);
+  // Windows 11 Notepad reopens the last session's windows, which breaks the counts and positions below.
+  const restored = ((await call("windows")).data?.windows ?? []).filter((window) => /notepad/i.test(window.title ?? "")).length;
+  check("Notepad starts with one window (if not, turn off its \"continue previous session\" setting and close its windows)", restored <= 1, `windows=${restored}`);
   const after = realScreenTitles();
   check("nothing new appears on the person's screen", after.split("\n").filter((title) => /notepad/i.test(title)).length <= before.split("\n").filter((title) => /notepad/i.test(title)).length, after);
 
@@ -167,7 +170,7 @@ try {
     let padB;
     for (let i = 0; i < 40 && padB === undefined; i += 1) { await sleep(500); padB = (await call2("windows")).data?.windows?.find((window) => /notepad/i.test(window.title ?? "")); }
     const aPads = ((await call("windows")).data?.windows ?? []).filter((window) => /notepad/i.test(window.title ?? "")).length;
-    check("both agents act at the same time, each on its own desktop", typedA.ok === true && openedB.ok === true && padB !== undefined && aPads === 1, `${why(typedA)} ${why(openedB)} padB=${padB !== undefined} aPads=${aPads}`);
+    check("both agents act at the same time, each on its own desktop", typedA.ok === true && openedB.ok === true && padB !== undefined && aPads === 1, `typed=${typedA.ok} opened=${openedB.ok} padB=${padB !== undefined} aPads=${aPads} titles=${JSON.stringify((await call("windows")).data?.windows?.map((window) => window.title))} ${why(typedA).slice(0, 150)} ${why(openedB).slice(0, 150)}`);
     if (padB !== undefined) {
       const typedB = await call2("desktop.type_text", { text: "second agent", activeWindow: { windowId: padB.windowId } });
       await sleep(600);

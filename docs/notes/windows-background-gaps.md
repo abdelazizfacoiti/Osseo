@@ -14,3 +14,9 @@ What differs or is not proven:
    box and Stop with their own mouse. Host-injected VM input is not proof of the real-click guard.
 3. **No Start menu or taskbar** on a hidden desktop: Windows-key shortcuts other than the window ones go to the app.
 4. **Windows 11 Notepad restores unsaved tabs** in every new instance, hidden desktops included.
+
+## Apps that restore their last session
+
+Windows 11 Notepad reopens earlier windows, including unsaved text, when it starts. On a background desktop those
+windows appear there, can cover each other and can push controls off the desktop (seen in testing with 21 restored
+windows). Turn off Notepad's "continue previous session" setting before running the checks.
