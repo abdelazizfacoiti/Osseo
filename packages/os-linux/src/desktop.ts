@@ -1182,13 +1182,18 @@ export async function sendLinuxHotkey(
 
   const result = await runDesktopCommand(verification.xdotoolPath, xdotoolHotkeyArguments(input.keys, input.repeat), context);
 
+  // xdotool skips a key name it does not know and still exits 0, so its warning is the only sign.
+  const unknownKey = /No such key name/.test(result.stderr);
+  const sent = result.exitCode === 0 && !unknownKey;
   return {
-    supported: result.exitCode === 0,
+    supported: sent,
     backend: verification.backend,
-    sent: result.exitCode === 0,
+    sent,
     keys: input.keys,
     activeWindow: verification.activeWindow,
-    reason: result.exitCode === 0 ? "Sent a hotkey to the active X11 window." : "The hotkey backend did not complete successfully."
+    reason: sent ? "Sent a hotkey to the active X11 window."
+      : unknownKey ? "A key name is not known, so it was not pressed. Use X key names such as Return, Tab, ctrl+a or slash."
+      : "The hotkey backend did not complete successfully."
   };
 }
 
