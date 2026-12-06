@@ -25,7 +25,7 @@ $script:Entry = $env:OSSEO_TRAY_ENTRY
 $script:Run = Join-Path $script:Home_ 'run'
 $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:PressGuard = @{ DownReal = $false; UpReal = $false }
-$script:ItemPress = @{ Down = $false; Up = $false }
+$script:ItemPress = @{ Down = $false }
 $script:State = ''
 
 # Menu key to the fixed CLI arguments. Nothing here comes from input.
@@ -67,12 +67,13 @@ function Add-TrayItem($menu, [string]$label, [string]$key) {
   $item = New-Object System.Windows.Forms.ToolStripMenuItem($label)
   $item.Tag = $key
   $item.Add_MouseDown({ param($sender, $eventArgs) $script:ItemPress.Down = [bool]$script:PressGuard.DownReal })
-  $item.Add_MouseUp({ param($sender, $eventArgs) $script:ItemPress.Up = [bool]$script:PressGuard.UpReal })
+  # Windows Forms raises Click before MouseUp, so the release is read from the hook, which has already seen it.
+  # MouseUp comes last and clears the press; opening the menu clears it too, so a key press cannot reuse one.
+  $item.Add_MouseUp({ param($sender, $eventArgs) $script:ItemPress.Down = $false })
   $item.Add_Click({
     param($sender, $eventArgs)
-    $real = ($script:ItemPress.Down -and $script:ItemPress.Up)
+    $real = ($script:ItemPress.Down -and $script:PressGuard.UpReal)
     $script:ItemPress.Down = $false
-    $script:ItemPress.Up = $false
     if ($real) { Invoke-TrayAction ([string]$sender.Tag) }
     else { $script:Icon.ShowBalloonTip(6000, 'Osseo', 'That click came from software, so it was ignored. In a terminal: osseo agent stop or osseo agent resume --pause.', [System.Windows.Forms.ToolTipIcon]::Warning) }
   })
@@ -98,6 +99,7 @@ if ($script:Hook -eq [IntPtr]::Zero) { throw 'The tray cannot tell real clicks a
 
 $script:Icon = New-Object System.Windows.Forms.NotifyIcon
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+$menu.Add_Opening({ $script:ItemPress.Down = $false })
 Add-TrayItem $menu 'Stop' 'stop'
 Add-TrayItem $menu 'Pause' 'pause'
 Add-TrayItem $menu 'Resume' 'resume'
