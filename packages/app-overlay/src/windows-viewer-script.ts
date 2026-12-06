@@ -24,7 +24,8 @@ $script:Entry = $env:OSSEO_VIEWER_ENTRY
 $script:Frame = $env:OSSEO_VIEWER_FRAME
 $script:Run = Join-Path $script:Home_ 'run'
 $script:PressGuard = @{ DownReal = $false; UpReal = $false }
-$script:ButtonPress = @{ Down = $false; Up = $false }
+$script:ButtonPress = @{ Down = $false }
+$script:NoticeUntil = [DateTime]::MinValue
 $script:FrameTime = [DateTime]::MinValue
 $script:FrameInfo = Join-Path (Split-Path -Parent $script:Frame) 'frame.json'
 $script:GuideFile = Join-Path (Split-Path -Parent $script:Frame) 'guide.json'
@@ -302,15 +303,20 @@ function Add-ViewerButton($panel, [string]$label, [string]$key) {
   $button.Text = $label
   $button.Tag = $key
   $button.Width = 90
+  # Windows Forms raises Click before MouseUp, so the release is read from the hook, which has already seen it.
+  # MouseUp comes last and clears the press, so a key press can never reuse an earlier real one.
   $button.Add_MouseDown({ param($sender, $eventArgs) $script:ButtonPress.Down = [bool]$script:PressGuard.DownReal })
-  $button.Add_MouseUp({ param($sender, $eventArgs) $script:ButtonPress.Up = [bool]$script:PressGuard.UpReal })
+  $button.Add_MouseUp({ param($sender, $eventArgs) $script:ButtonPress.Down = $false })
   $button.Add_Click({
     param($sender, $eventArgs)
-    $real = ($script:ButtonPress.Down -and $script:ButtonPress.Up)
+    $real = ($eventArgs -is [System.Windows.Forms.MouseEventArgs]) -and $script:ButtonPress.Down -and $script:PressGuard.UpReal
     $script:ButtonPress.Down = $false
-    $script:ButtonPress.Up = $false
     if ($real) { Invoke-ViewerAction ([string]$sender.Tag) }
-    else { $script:Status.Text = 'That click came from software, so it was ignored.' }
+    else {
+      # Kept for a few seconds: the half-second refresh would otherwise wipe it before anyone reads it.
+      $script:NoticeUntil = [DateTime]::UtcNow.AddSeconds(5)
+      $script:Status.Text = 'That click came from software, so it was ignored.'
+    }
   })
   [void]$panel.Controls.Add($button)
 }
@@ -375,7 +381,9 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 500
 $timer.Add_Tick({
   if (Test-Path -LiteralPath (Join-Path $script:Run 'viewer.stop')) { $form.Close(); return }
+  $notice = $script:Status.Text
   Update-Viewer
+  if ([DateTime]::UtcNow -lt $script:NoticeUntil) { $script:Status.Text = $notice }
 })
 $timer.Start()
 Update-Viewer

@@ -220,10 +220,12 @@ try {
   }
   if (process.argv.includes("--click-test")) {
     // A person's own click on the viewer's Stop. The script's own click is not tried: this check is for the person.
-    console.log("CLICK STOP: click Stop in the 'Osseo agents' window with your mouse (10 min).");
-    const flag = path.join(home, "run", "stop.requested");
+    console.log("CLICK STOP: click Stop ONCE in the 'Osseo agents' window with your mouse (10 min).");
+    // With one agent selected the viewer stops that agent only; with all of them it sets the shared flag.
+    const sessions = path.join(home, "run", "sessions");
+    const stopFlag = () => existsSync(path.join(home, "run", "stop.requested")) || (existsSync(sessions) && readdirSync(sessions).some((id) => existsSync(path.join(sessions, id, "stop.requested"))));
     let stopped = false;
-    for (let i = 0; i < 1200 && !stopped; i += 1) { await sleep(500); stopped = existsSync(flag); }
+    for (let i = 0; i < 1200 && !stopped; i += 1) { await sleep(500); stopped = stopFlag(); }
     check("a real click on the viewer's Stop stops the agent", stopped, "no stop within 10 minutes");
   }
   viewer("stop");
