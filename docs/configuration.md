@@ -4,6 +4,8 @@ Settings live in `~/.config/osseo/config.json` (`osseo config path` shows the fi
 checks it). Everything is optional; an empty file, or none, gives the defaults below. Rules about what needs approval
 are not here: they live in [`policy.toml`](safety.md#your-rules-osseopolicytoml).
 
+You do not have to edit the file: `osseo panel` opens a local page where you change these settings and your rules.
+
 ```json
 {
   "schemaVersion": 1,
