@@ -150,6 +150,15 @@ describe("governed tool runner", () => {
     expect(JSON.stringify(failures[0])).not.toContain("abc123");
     expect(JSON.stringify(failures[0])).not.toContain("typed-secret-text");
 
+    // A wrapper that passes the same error on is not a second failure.
+    const wrapper = writeTool(async () => undefined);
+    wrapper.name = "test.wrap";
+    wrapper.execution = { ...stateChanging(), requiresConfirmationToken: false };
+    wrapper.handler = async () => runTool(failing, { value: "inner" }, context);
+    await runTool(wrapper, { value: "outer" }, context);
+    expect(failures.map((entry) => entry.tool)).toEqual(["test.write", "test.write"]);
+    failures.pop();
+
     // A confirmation prompt is the safety model working, not a defect to fix.
     const guarded = writeTool(async () => undefined);
     const asked = await runTool(guarded, { value: "needs approval" }, context);

@@ -853,7 +853,7 @@ function noteRepeatedCall(context: OsseoMcpContext, toolName: string, input: unk
 }
 
 /** The visible call (card and timeline row) a nested call runs inside, if any. */
-interface ShownScope { tool: string; shown: boolean; parent: ShownScope | undefined }
+interface ShownScope { tool: string; shown: boolean; parent: ShownScope | undefined; /** Error codes calls inside this one already put in the failure log. */ logged?: Set<string> }
 const SHOWN_SCOPE = new AsyncLocalStorage<ShownScope>();
 /** Wrappers whose nested calls are the real steps the person should see (plans). */
 const SHOWS_NESTED = new Set(["computer.run_steps", "steps"]);
@@ -1080,7 +1080,10 @@ async function runToolInScope<Input>(
   } catch {
     // A local audit write failure must not turn a completed action into a second action.
   }
-  if (!result.ok && options.previewOnly !== true && context.failureLog !== undefined && isDevFailure(result.error?.code)) {
+  // A wrapper (key, click) that passes on its inner call's error is the same failure: log it once, with the inner detail.
+  if (!result.ok && options.previewOnly !== true && context.failureLog !== undefined && isDevFailure(result.error?.code)
+    && scope.logged?.has(result.error!.code) !== true) {
+    for (let outer = scope.parent; outer !== undefined; outer = outer.parent) (outer.logged ??= new Set()).add(result.error!.code);
     try {
       await context.failureLog.record(buildFailureEntry({
         sessionId: context.sessionId,

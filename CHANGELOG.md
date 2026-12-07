@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** `osseo failures` counted most failures twice (the tool you called and the one it uses inside).
 - **Clearer failures:** a covered browser element says what covers it; waits that time out no longer fill `osseo failures`.
 - **Fixed:** `see { window: "browser" }`, the id `see` itself reports for the agent's page, answered `window_not_found`.
 - **Fixed:** focusing a window of your own screen from a background session was logged as a focus failure.
