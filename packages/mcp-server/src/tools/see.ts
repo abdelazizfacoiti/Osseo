@@ -335,6 +335,9 @@ export function createSeeTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
       if (page !== undefined) {
         if (input.window === undefined) {
           useDom = active === undefined || await isAgentBrowserWindow(context, active, page);
+        } else if (input.window === "browser") {
+          // The id see itself reports for the agent's page.
+          useDom = true;
         } else {
           const asked = await resolveWindow(context, input.window);
           useDom = asked !== undefined && await isAgentBrowserWindow(context, asked, page);

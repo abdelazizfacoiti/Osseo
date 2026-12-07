@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed:** `see { window: "browser" }`, the id `see` itself reports for the agent's page, answered `window_not_found`.
+- **Fixed:** focusing a window of your own screen from a background session was logged as a focus failure.
 - **Fixed (Linux):** `key` reported success for a key name that does not exist, although nothing was pressed.
 - **Fixed:** cards (with Pause and Stop) could stay gone until Osseo was restarted, once the card process had died twice, for example in a desktop crash. It is now started again after a minute.
 - **Fixed:** `click`, `scroll` and `drag` with `x,y` read from a picture are refused when another window has taken focus since; before, they were used as screen pixels and landed elsewhere.

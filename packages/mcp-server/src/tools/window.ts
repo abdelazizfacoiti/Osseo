@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
 import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner.js";
 import { safetyContext } from "../context.js";
+import { personScreenRefusal } from "../person-screen.js";
 
 const listInput = z.object({
   limit: z.number().int().min(1).max(100).optional(),
@@ -112,6 +113,9 @@ export function createWindowTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
         } as { windowId?: string; appName?: string; title?: string; pid?: number };
         const data = await context.linux.focusWindow(selected);
         if (data.supported !== true || data.focused !== true) {
+          // In background, a window of the person's screen is out of reach by design: say so, not "focus failed".
+          const theirs = await personScreenRefusal(context, "window.focus", selected.windowId);
+          if (theirs !== undefined) return theirs as ToolResult<WindowFocusResult>;
           return toolFailure({
             tool: "window.focus",
             riskLevel: "medium",
