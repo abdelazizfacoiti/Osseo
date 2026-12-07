@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-07)
 
 - **Fixed:** `osseo failures` counted most failures twice (the tool you called and the one it uses inside).
 - **Clearer failures:** a covered browser element says what covers it; waits that time out no longer fill `osseo failures`.
