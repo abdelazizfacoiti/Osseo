@@ -52,7 +52,7 @@ export interface BrowserElementInfo {
 }
 
 export interface BrowserOpenResult { opened: boolean; url: string; title: string; headless: boolean; reason?: string }
-export interface BrowserActionResult { ok: boolean; reason?: string; url?: string; title?: string; navigated?: boolean; domChanged?: boolean }
+export interface BrowserActionResult { ok: boolean; reason?: string; url?: string; title?: string; navigated?: boolean; domChanged?: boolean; /** For element_obscured: the tag and role of what lies on top, never its text. */ cover?: string }
 
 export interface BrowserSelectResult extends BrowserActionResult { selected?: string; options?: string[] }
 export interface BrowserWaitResult { matched: boolean; elapsedMs: number; url: string; title: string }
@@ -559,21 +559,27 @@ export class BrowserSession implements BrowserAutomation {
 
   async click(input: { ref: string }): Promise<BrowserActionResult> {
     if (this.#connection === undefined || this.#sessionId === undefined) return { ok: false, reason: "browser_not_open" };
-    const point = await this.#evaluate<{ x: number; y: number } | { error: string }>(`(() => {
+    const point = await this.#evaluate<{ x: number; y: number } | { error: string; cover?: string }>(`(() => {
       const el = (${RESOLVE})(${JSON.stringify(input.ref)}); if (!el) return { error: 'stale_ref' };
       if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return { error: 'element_disabled' };
       el.scrollIntoView({ block: 'center', inline: 'center' });
       const doc = el.ownerDocument; const view = doc.defaultView;
       const r = el.getBoundingClientRect(); const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
       const hit = doc.elementFromPoint(cx, cy);
-      if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) return { error: 'element_obscured' };
+      if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
+        const word = (value) => /^[a-z][a-z0-9-]{0,30}$/.test(value || '') ? value : '';
+        const box = hit && hit.closest('dialog, [role="dialog"], [role="alertdialog"]');
+        const top = box || hit;
+        const role = top ? word(top.getAttribute('role')) : '';
+        return { error: 'element_obscured', cover: top ? word(top.tagName.toLowerCase()) + (role ? ' role=' + role : '') : '' };
+      }
       // Mouse events go to the top page: add the iframe's offset when the element lives in one.
       const frame = view && view.frameElement ? view.frameElement : null;
       if (!frame) return { x: cx, y: cy };
       const fr = frame.getBoundingClientRect();
       return { x: fr.left + frame.clientLeft + cx, y: fr.top + frame.clientTop + cy };
     })()`);
-    if (point === undefined || "error" in point) return { ok: false, reason: point === undefined ? "click_failed" : point.error };
+    if (point === undefined || "error" in point) return { ok: false, reason: point === undefined ? "click_failed" : point.error, ...(point !== undefined && "cover" in point && point.cover ? { cover: point.cover } : {}) };
     await this.#raise();
     const before = await this.#pageStateIfKnown();
     const beforeFingerprint = await this.#fingerprintIfKnown();

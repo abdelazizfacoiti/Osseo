@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Clearer failures:** a covered browser element says what covers it; waits that time out no longer fill `osseo failures`.
 - **Fixed:** `see { window: "browser" }`, the id `see` itself reports for the agent's page, answered `window_not_found`.
 - **Fixed:** focusing a window of your own screen from a background session was logged as a focus failure.
 - **Fixed (Linux):** `key` reported success for a key name that does not exist, although nothing was pressed.

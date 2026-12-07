@@ -21,6 +21,8 @@ const EXPECTED_CODES = new Set([
   "confirmation_required",
   // Background placement: the agent asked for a window on the person's screen; the refusal explains it.
   "window_on_person_screen",
+  // The agent waited for something that did not appear: an answer, not a defect.
+  "wait_timeout",
   "confirmation_not_approved",
   "confirmation_token_rejected",
   "confirmation_token_expired",
