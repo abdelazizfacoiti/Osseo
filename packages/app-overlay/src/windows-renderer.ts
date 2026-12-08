@@ -33,8 +33,6 @@ export interface WindowsOverlayRendererOptions {
   startupTimeoutMs?: number;
   commandTimeoutMs?: number;
   maxRestarts?: number;
-  /** After this long without a start, a failed renderer may be started again. */
-  restartWindowMs?: number;
   /** Dock layout, sent in the handshake: `layout: "dock"` reserves the strip on `dockSide` (see the script's dock section). */
   visual?: Partial<OverlayVisualConfig>;
 }
@@ -163,7 +161,6 @@ export class WindowsOverlayRenderer implements OverlayRenderer {
   #handshake: "not_attempted" | "pending" | "passed" | "failed" = "not_attempted";
   #startAttempts = 0;
   #restarts = 0;
-  #lastStartAt = 0;
   #lastFailure: string | undefined;
   #lastCommand: string | undefined;
   #lastAckAt: string | undefined;
@@ -351,17 +348,11 @@ export class WindowsOverlayRenderer implements OverlayRenderer {
 
   async #start(): Promise<boolean> {
     if (this.#closed) return false;
-    // The start limit stops crash loops, not recovery: a host lives for days.
-    if (Date.now() - this.#lastStartAt >= (this.#options.restartWindowMs ?? 60_000)) {
-      this.#startAttempts = 0;
-      this.#restarts = 0;
-    }
     if (this.#startAttempts > (this.#options.maxRestarts ?? DEFAULT_MAX_RESTARTS)) {
       if (this.#lastFailure === undefined) this.#lastFailure = "renderer_start_limit";
       return false;
     }
     this.#startAttempts += 1;
-    this.#lastStartAt = Date.now();
     let command: { program: string; args: string[] };
     try {
       command = this.#options.command ?? (await this.#writeScript());

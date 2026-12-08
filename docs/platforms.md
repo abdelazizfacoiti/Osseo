@@ -36,29 +36,17 @@ The card then says so; use `osseo confirm <id>`, `osseo deny <id>` and `osseo ag
 
 ## Known limits
 
-- Agents work on your screen by default. Ask an agent to "work in the background" and only that session moves to its
-  own hidden display (it calls `status { placement: "background" }`); ask it to come back and it returns. Other
-  sessions stay where they are. `osseo placement foreground|background` (or `execution.placement` in config.json)
-  sets where new sessions start; it does not move running ones. In the background an agent cannot reach windows on
-  your screen and says so; it opens the app or site again on its own display. Its browser keeps a stable profile
-  (`background-1`, `background-2`, ...), so a site you log into once through Take control stays logged in for the
-  next background session. Each agent session gets its own background display, so several agents can
-  work at once. On Linux the agents' desktops stay hidden and one window, Osseo agents, opens by itself with a tile
-  per agent and its last action (click one to see it whole; Take control brings that desktop in front of you and pauses that agent until you press Give back control).
-  Cards and the side panel stay away in background placement; approvals still ask. `execution.backgroundWindow:
-  "visible"` keeps each desktop's window on screen, `execution.backgroundViewer: false` stops the window opening
-  by itself; `osseo viewer start --separate` opens one window per agent instead. Every desktop action works there, including reading
+- Background placement (`execution.placement: "background"`) can be turned on or off in config.json while an agent
+  is connected; the next action switches. Each agent session gets its own background display, so several agents can
+  work at once. On Linux `osseo viewer start` opens one window with a tile per agent (click one to see it whole);
+  `--separate` opens one window per agent, as on Windows. Every desktop action works there, including reading
   controls (`ui.*`); apps there run as you, with your settings, and browsers use a profile kept for the background
-  display. Snap apps (Firefox, Blender on Ubuntu) work there; Blender starts on its OpenGL backend because the
-  background display has no Vulkan, and Firefox's background profiles skip the first-run pages.
+  display.
 - On Windows, `execution.placement: "background"` works on a hidden desktop in your own session (no admin rights).
-  Apps and the agent's browser open there; the Osseo agents window (opens by itself, or `osseo viewer start`) shows
-  each desktop as a tile with Pause, Resume and Stop. Lanes work as on Linux. Reading
+  Apps and the agent's browser open there; `osseo viewer start` shows it with Pause, Resume and Stop. Reading
   controls (`ui.*`), pictures and OCR work there. Guide marks (`guide.show`) appear in the viewer, over its
-  picture of that desktop; with `waitForClick`, your click on a marked box in the viewer goes to the app. Key combinations reach the app there;
-  Win+arrows, Win+D and Win+M act on the hidden windows (there is no Start menu or taskbar). Windows 11 Notepad
-  restores unsaved tabs, so a hidden desktop's Notepad can show your unsaved notes; save or close them first if that
-  matters. Opening a URL in your default browser is refused: the agent uses its
+  picture of that desktop; with `waitForClick`, your click on a marked box in the viewer goes to the app. Key combinations reach the app there; Windows-key
+  shortcuts are refused, because they belong to your own desktop's shell. Opening a URL in your default browser is refused: the agent uses its
   own browser.
 - Apps with no accessibility tree (Blender, games, some custom-drawn tools) are read by OCR and clicked by position:
   it works, but it is slower and less exact than numbered controls.

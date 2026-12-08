@@ -11,7 +11,7 @@ describe("windows tray script", () => {
   });
 
   it("runs only fixed CLI arguments and compiles nothing", () => {
-    expect(WINDOWS_TRAY_SCRIPT).toContain("$script:Actions = @{ stop = 'agent stop'; pause = 'agent pause'; resume = 'agent resume --pause'; viewer = 'viewer start'; panel = 'panel' }");
+    expect(WINDOWS_TRAY_SCRIPT).toContain("$script:Actions = @{ stop = 'agent stop'; pause = 'agent pause'; resume = 'agent resume --pause' }");
     expect(WINDOWS_TRAY_SCRIPT).not.toMatch(/Add-Type\s+-(TypeDefinition|MemberDefinition)|Invoke-Expression/i);
     expect(WINDOWS_TRAY_SCRIPT).not.toContain("`");
     expect(WINDOWS_TRAY_SCRIPT).not.toContain("${");

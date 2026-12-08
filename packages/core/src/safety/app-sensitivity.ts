@@ -178,12 +178,3 @@ export function classifyAppSensitivity(input: Pick<SafetyInput, "appId" | "appNa
 
   return "unknown";
 }
-
-/**
- * The Osseo control panel, open in the person's own browser. It can pause, resume, approve and change settings, so no
- * agent may read or drive that window (the same rule as the cards' physical-press check, for a web page).
- */
-export const OSSEO_CONTROL_PANEL_TITLE = "Osseo control panel";
-export function isOsseoControlWindowTitle(title: string | undefined): boolean {
-  return title !== undefined && /\bOsseo control panel\b/i.test(title);
-}

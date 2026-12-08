@@ -12,18 +12,18 @@ Each call passes the same safety path: schema check, Stop and pause gates, a pre
 |---|---|---|
 | `guide.show` | Guide mode: draws a highlight box and a text label on each place the person should click. | **steps**, windowId, ttlSeconds, waitForClick, waitSeconds |
 | `guide.clear` | Removes every mark guide.show drew in this session. | none |
-| `see` | Lists what can be acted on in a window as numbered lines: [1] button "Save", [2] entry "Name" = "Ada". | window, filter, max, picture, lane |
-| `click` | Clicks element n from see, or the pixel x,y of the picture see returned (space: "screen" for raw screen pixels). | view, n, x, y, space, button, double, lane |
-| `type` | Types text into element n from see, replacing its text (clear: false appends) and reading it back. | view, n, **text**, clear, submit, lane |
-| `key` | Presses a key or chord in the active window, for example ["ctrl","l"] or "Return". | keys, sequence, repeat, lane |
-| `scroll` | Scrolls up, down, left or right over element n from see, over x,y, or at the pointer. | view, n, x, y, space, **direction**, amount, lane |
-| `drag` | Drags from element fromN (or fromX,fromY) to element toN (or toX,toY). | view, fromN, fromX, fromY, toN, toX, toY, space, lane |
-| `open` | Opens an app by name, or a url. | app, file, url, in, lane |
-| `windows` | Lists open windows (id, app, title), or focuses the window whose id is given in focus. | focus, lane |
-| `wait` | Waits until text appears (text), a window with that title appears (window), or text/a window goes away (gone). | text, window, gone, timeoutMs, lane |
+| `see` | Lists what can be acted on in a window as numbered lines: [1] button "Save", [2] entry "Name" = "Ada". | window, filter, max, picture |
+| `click` | Clicks element n from see, or the pixel x,y of the picture see returned (space: "screen" for raw screen pixels). | view, n, x, y, space, button, double |
+| `type` | Types text into element n from see, replacing its text (clear: false appends) and reading it back. | view, n, **text**, clear, submit |
+| `key` | Presses a key or chord in the active window, for example ["ctrl","l"] or "Return". | keys, sequence, repeat |
+| `scroll` | Scrolls up, down, left or right over element n from see, over x,y, or at the pointer. | view, n, x, y, space, **direction**, amount |
+| `drag` | Drags from element fromN (or fromX,fromY) to element toN (or toX,toY). | view, fromN, fromX, fromY, toN, toX, toY, space |
+| `open` | Opens an app by name, or a url. | app, url, in |
+| `windows` | Lists open windows (id, app, title), or focuses the window whose id is given in focus. | focus |
+| `wait` | Waits until text appears (text), a window with that title appears (window), or text/a window goes away (gone). | text, window, gone, timeoutMs |
 | `ask` | Hands a step to the person: login, mfa, captcha, payment or other. | **kind**, **message** |
-| `steps` | Runs up to 20 tool calls in order as one governed plan (same input as computer.run_steps). | **steps**, stopOnError, returnScreenshot, lane |
-| `status` | Reports whether the agent is stopped, paused or in a takeover, the active task, and where this session works (placement). | placement |
+| `steps` | Runs up to 20 tool calls in order as one governed plan (same input as computer.run_steps). | **steps**, stopOnError, returnScreenshot |
+| `status` | Reports whether the agent is stopped, paused or in a takeover, and the active task. | none |
 
 ## All tools
 
@@ -105,7 +105,7 @@ Each call passes the same safety path: schema check, Stop and pause gates, a pre
 | `wait` | Waits until text appears (text), a window with that title appears (window), or text/a window goes away (gone). |
 | `ask` | Hands a step to the person: login, mfa, captcha, payment or other. |
 | `steps` | Runs up to 20 tool calls in order as one governed plan (same input as computer.run_steps). |
-| `status` | Reports whether the agent is stopped, paused or in a takeover, the active task, and where this session works (placement). |
+| `status` | Reports whether the agent is stopped, paused or in a takeover, and the active task. |
 
 ### Apps and links
 

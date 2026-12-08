@@ -101,15 +101,3 @@ describe.skipIf(!available)("nested display (real Xephyr, no window manager)", (
     expect((await getLinuxClipboard(context)).text).toBe("hello: world (1), \"quoted\"");
   }, 30_000);
 });
-
-describe("background display size", () => {
-  it("is 1280x800 when that fits, smaller on a small screen, and leaves room for the side dock", async () => {
-    const { fitBackgroundSize, withoutAccessibilityBus } = await import("../background-display.js");
-    expect(fitBackgroundSize(undefined)).toEqual({ width: 1280, height: 800 });
-    expect(fitBackgroundSize({ width: 1854, height: 1048 })).toEqual({ width: 1280, height: 800 });
-    expect(fitBackgroundSize({ width: 1300, height: 736 })).toEqual({ width: 1264, height: 664 });
-    expect(fitBackgroundSize({ width: 1534, height: 868 }, 0.18).width).toBeLessThanOrEqual(1534 * 0.82 - 32);
-    expect(fitBackgroundSize({ width: 600, height: 400 })).toEqual({ width: 800, height: 600 });
-    expect(withoutAccessibilityBus({ AT_SPI_BUS_ADDRESS: "unix:path=/x", DISPLAY: ":0" })).toEqual({ DISPLAY: ":0" });
-  });
-});

@@ -49,7 +49,7 @@ const orangePixels = () => {
 
 const home = mkdtempSync(path.join(os.tmpdir(), "osseo-win-bg-"));
 const config = path.join(home, "config.json");
-writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background", backgroundViewer: false }, overlay: { mode: "off" }, approvals: { chat: false } }));
+writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, overlay: { mode: "off" }, approvals: { chat: false } }));
 const page = path.join(home, "form.html");
 writeFileSync(page, `<!doctype html><title>Osseo Background Form</title><label>Name <input id="name"></label><button onclick="document.title='Saved '+document.getElementById('name').value">Save name</button>`);
 const env = { ...process.env, OSSEO_HOME: home, OSSEO_CONFIG: config };
@@ -77,9 +77,6 @@ try {
     pad = (await call("windows")).data?.windows?.find((window) => /notepad/i.test(window.title ?? ""));
   }
   check("windows lists the app's window", pad !== undefined);
-  // Windows 11 Notepad reopens the last session's windows, which breaks the counts and positions below.
-  const restored = ((await call("windows")).data?.windows ?? []).filter((window) => /notepad/i.test(window.title ?? "")).length;
-  check("Notepad starts with one window (if not, turn off its \"continue previous session\" setting and close its windows)", restored <= 1, `windows=${restored}`);
   const after = realScreenTitles();
   check("nothing new appears on the person's screen", after.split("\n").filter((title) => /notepad/i.test(title)).length <= before.split("\n").filter((title) => /notepad/i.test(title)).length, after);
 
@@ -170,7 +167,7 @@ try {
     let padB;
     for (let i = 0; i < 40 && padB === undefined; i += 1) { await sleep(500); padB = (await call2("windows")).data?.windows?.find((window) => /notepad/i.test(window.title ?? "")); }
     const aPads = ((await call("windows")).data?.windows ?? []).filter((window) => /notepad/i.test(window.title ?? "")).length;
-    check("both agents act at the same time, each on its own desktop", typedA.ok === true && openedB.ok === true && padB !== undefined && aPads === 1, `typed=${typedA.ok} opened=${openedB.ok} padB=${padB !== undefined} aPads=${aPads} titles=${JSON.stringify((await call("windows")).data?.windows?.map((window) => window.title))} ${why(typedA).slice(0, 150)} ${why(openedB).slice(0, 150)}`);
+    check("both agents act at the same time, each on its own desktop", typedA.ok === true && openedB.ok === true && padB !== undefined && aPads === 1, `${why(typedA)} ${why(openedB)} padB=${padB !== undefined} aPads=${aPads}`);
     if (padB !== undefined) {
       const typedB = await call2("desktop.type_text", { text: "second agent", activeWindow: { windowId: padB.windowId } });
       await sleep(600);
@@ -192,7 +189,7 @@ try {
   for (let i = 0; i < 30 && !existsSync(frame); i += 1) await sleep(500);
   check("the viewer shows pictures of the hidden desktop", existsSync(frame) && readFileSync(frame).subarray(1, 4).toString() === "PNG");
   let shown = false;
-  for (let i = 0; i < 30 && !shown; i += 1) { await sleep(500); shown = /Osseo agents/.test(realScreenTitles()); }
+  for (let i = 0; i < 30 && !shown; i += 1) { await sleep(500); shown = /Osseo viewer/.test(realScreenTitles()); }
   check("the viewer window is on the person's screen", shown);
   // Guide marks drawn by the viewer over its picture: orange boxes appear on the person's screen.
   if (pad !== undefined) {
@@ -220,22 +217,22 @@ try {
   }
   if (process.argv.includes("--click-test")) {
     // A person's own click on the viewer's Stop. The script's own click is not tried: this check is for the person.
-    console.log("CLICK STOP: click Stop ONCE in the 'Osseo agents' window with your mouse (10 min).");
-    // With one agent selected the viewer stops that agent only; with all of them it sets the shared flag.
-    const sessions = path.join(home, "run", "sessions");
-    const stopFlag = () => existsSync(path.join(home, "run", "stop.requested")) || (existsSync(sessions) && readdirSync(sessions).some((id) => existsSync(path.join(sessions, id, "stop.requested"))));
+    console.log("CLICK STOP: click Stop in the 'Osseo viewer' window with your mouse (10 min).");
+    const flag = path.join(home, "run", "stop.requested");
     let stopped = false;
-    for (let i = 0; i < 1200 && !stopped; i += 1) { await sleep(500); stopped = stopFlag(); }
+    for (let i = 0; i < 1200 && !stopped; i += 1) { await sleep(500); stopped = existsSync(flag); }
     check("a real click on the viewer's Stop stops the agent", stopped, "no stop within 10 minutes");
   }
   viewer("stop");
   let gone = false;
-  for (let i = 0; i < 20 && !gone; i += 1) { await sleep(500); gone = !/Osseo agents/.test(realScreenTitles()); }
+  for (let i = 0; i < 20 && !gone; i += 1) { await sleep(500); gone = !/Osseo viewer/.test(realScreenTitles()); }
   check("viewer stop closes it", gone);
 
-  // Asking for foreground moves the running session back to the person's screen.
-  const switched = await call("status", { placement: "foreground" });
-  check("status { placement: foreground } moves the session to the person's screen", switched.data?.placement === "foreground" && (switched.observations ?? []).some((line) => /now works on the person's screen/.test(line)) && !existsSync(path.join(home, "run", "background-display.json")), why(switched));
+  // Changing config.json switches the running session back to the person's screen at the next call.
+  writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "foreground" }, overlay: { mode: "off" }, approvals: { chat: false } }));
+  await sleep(1200);
+  const switched = await call("windows");
+  check("changing config.json switches to the person's screen", (switched.observations ?? []).some((line) => /Placement changed to foreground/.test(line)) && !existsSync(path.join(home, "run", "background-display.json")), why(switched));
 } catch (error) {
   check("harness", false, error instanceof Error ? error.message : String(error));
 } finally {

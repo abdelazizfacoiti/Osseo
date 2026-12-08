@@ -202,8 +202,6 @@ export function createRunStepsTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
         const steps: Array<{ index: number; tool: string; ok: boolean; riskLevel: RiskLevel; status: "ready" | "blocked"; summary?: string; error?: string }> = [];
         const blockedReasons: string[] = [];
         let planNeedsConfirmation = false;
-        // What the one approval would cover, in the steps' own words: the person must see a send before approving it.
-        const covered: string[] = [];
         const tools = context.tools;
         // Previews only read (no tokens, no audit, nothing executed), so they run side by side, not one after another.
         const previews = await Promise.all(input.steps.map(async (step) => {
@@ -224,13 +222,10 @@ export function createRunStepsTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
           }
           const blocked = blockedCode(result) || result.riskLevel === "blocked";
           if (blocked) blockedReasons.push(`Step ${index + 1} ${step.tool}: ${result.error?.message ?? "blocked"}`);
+          if (nestedRequiresConfirmation(result) && (result.riskLevel === "low" || result.riskLevel === "medium")) planNeedsConfirmation = true;
           const summary = typeof result.data === "object" && result.data !== null
             ? (result.data as { summary?: string }).summary
             : undefined;
-          if (nestedRequiresConfirmation(result) && (result.riskLevel === "low" || result.riskLevel === "medium")) {
-            planNeedsConfirmation = true;
-            covered.push(`${index + 1}. ${(summary ?? step.tool).slice(0, 80)}`);
-          }
           steps.push({
             index,
             tool: step.tool,
@@ -245,7 +240,7 @@ export function createRunStepsTool(): AnyOsseoToolDefinition<OsseoMcpContext> {
           return { summary: "Plan contains blocked steps.", blocked: true, reasons: blockedReasons, targetFingerprint: fingerprint, data: { planFingerprint: fingerprint, steps } };
         }
         return {
-          summary: `Plan of ${input.steps.length} governed step${input.steps.length === 1 ? "" : "s"}${covered.length === 0 ? "" : `, approving: ${covered.slice(0, 5).join("; ")}${covered.length > 5 ? `; and ${covered.length - 5} more` : ""}`}`,
+          summary: `Plan of ${input.steps.length} governed step${input.steps.length === 1 ? "" : "s"}`,
           targetFingerprint: fingerprint,
           requiresConfirmation: planNeedsConfirmation,
           data: { planFingerprint: fingerprint, steps, planRequiresConfirmation: planNeedsConfirmation }

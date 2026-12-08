@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
   ConfirmationError,
@@ -286,17 +285,6 @@ function schemaIssues(error: { issues?: Array<{ path?: Array<string | number>; m
   }));
 }
 
-/** "timeoutMs: too_big; n: invalid_type" — the paths and zod codes of the first issues, without any value. */
-function issueWords(error: { issues?: Array<{ path?: Array<string | number>; code?: string; keys?: unknown }> }): string {
-  const clean = (value: string, max: number): string => value.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, max);
-  const words = (error.issues ?? []).slice(0, 4).map((issue) => {
-    const where = clean((issue.path ?? []).map((entry) => String(entry)).join("."), 60);
-    const keys = Array.isArray(issue.keys) ? ` ${issue.keys.slice(0, 4).map((key) => clean(String(key), 30)).join(",")}` : "";
-    return `${where === "" ? "(input)" : where}: ${clean(String(issue.code ?? "invalid"), 40)}${keys}`;
-  });
-  return words.length === 0 ? "input" : words.join("; ");
-}
-
 function resolveRisk(effect: ToolPreviewEffect | undefined, fallback: RiskLevel): RiskLevel {
   return effect?.riskLevel ?? fallback;
 }
@@ -464,17 +452,15 @@ async function executeGoverned(
     const parsed = tool.inputSchema.safeParse(parseInput);
     if (parsed.success !== true) {
       audit.inputSummary = "Invalid tool input";
-      const issues = schemaIssues(parsed.error);
       return toolFailure({
         tool: tool.name,
         riskLevel: tool.riskLevel,
         error: {
           code: "invalid_input",
           message: "Tool input failed schema validation.",
-          details: { issues }
+          details: { issues: schemaIssues(parsed.error) }
         },
-        // Field names and the rule broken, never the values: this line also goes to the failure log (hint).
-        observations: [`No action was executed. Not accepted: ${issueWords(parsed.error)}.`]
+        observations: ["No action was executed."]
       });
     }
     parsedInput = parsed.data;
@@ -482,7 +468,7 @@ async function executeGoverned(
 
   audit.inputSummary = inputSummaryForAudit(tool, parsedInput);
   if (stateChanging) {
-    const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir, context.sessionId));
+    const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir));
     if (!gate.allowed) {
       await traceEvent(context, tool.name, "safety", startedAt, { riskLevel: tool.riskLevel, ok: false, code: gate.code ?? "emergency_stop_requested" });
       return toolFailure({
@@ -531,13 +517,11 @@ async function executeGoverned(
   // Decision order: built-in floors, then policy.toml (first match wins), then the classifier's
   // own decision, which is already in `effect`.
   let policyAllows = false;
-  let askEachTime = false;
   let policyTarget: ConfirmationPolicyTarget | undefined;
   try {
     const gated = await applyFilePolicy(tool, parsedInput, effect, context);
     effect = gated.effect;
     policyAllows = gated.allowedByRule;
-    askEachTime = gated.askEachTime === true;
     policyTarget = gated.policyTarget;
     audit.policySource = gated.source;
     if (gated.note !== undefined) audit.policyNote = gated.note;
@@ -606,8 +590,7 @@ async function executeGoverned(
   }
 
   let confirmationAccepted = false;
-  const planCovers = !askEachTime
-    && context.planApproval !== undefined
+  const planCovers = context.planApproval !== undefined
     && context.planApproval.planFingerprint.length > 0
     && (riskLevel === "low" || (riskLevel === "medium" && context.planApproval.maxRisk === "medium"));
   if (requiresConfirmation && planCovers) {
@@ -714,7 +697,7 @@ async function executeGoverned(
   advancePhase("handler");
   const runHandler = async (): Promise<ToolResult> => {
     if (stateChanging) {
-      const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir, context.sessionId));
+      const gate = evaluateRunStateGate(await readRunState(context.config.osseoDir));
       if (!gate.allowed) {
         return toolFailure({
           tool: tool.name,
@@ -852,36 +835,11 @@ function noteRepeatedCall(context: OsseoMcpContext, toolName: string, input: unk
   return entry.times.length;
 }
 
-/** The visible call (card and timeline row) a nested call runs inside, if any. */
-interface ShownScope { tool: string; shown: boolean; parent: ShownScope | undefined; /** Error codes calls inside this one already put in the failure log. */ logged?: Set<string> }
-const SHOWN_SCOPE = new AsyncLocalStorage<ShownScope>();
-/** Wrappers whose nested calls are the real steps the person should see (plans). */
-const SHOWS_NESTED = new Set(["computer.run_steps", "steps"]);
-
-/** True when an outer call already shows this work: `see` takes a screenshot, and one row "Look at the screen" says it. */
-function insideShownCall(): boolean {
-  for (let scope = SHOWN_SCOPE.getStore(); scope !== undefined; scope = scope.parent) {
-    if (scope.shown) return !SHOWS_NESTED.has(scope.tool);
-  }
-  return false;
-}
-
 export async function runTool<Input>(
   tool: AnyOsseoToolDefinition<OsseoMcpContext>,
   input: Input,
   context: OsseoMcpContext,
   options: { previewOnly?: boolean } = {}
-): Promise<ToolResult> {
-  const scope: ShownScope = { tool: tool.name, shown: false, parent: SHOWN_SCOPE.getStore() };
-  return SHOWN_SCOPE.run(scope, () => runToolInScope(tool, input, context, options, scope));
-}
-
-async function runToolInScope<Input>(
-  tool: AnyOsseoToolDefinition<OsseoMcpContext>,
-  input: Input,
-  context: OsseoMcpContext,
-  options: { previewOnly?: boolean },
-  scope: ShownScope
 ): Promise<ToolResult> {
   const startedAt = Date.now();
   if (tool.name === "task.create") {
@@ -896,8 +854,7 @@ async function runToolInScope<Input>(
   const audit: AuditMeta = { inputSummary: "Tool call", preview: false, timings: emptyTimings() };
   await traceEvent(context, tool.name, "start", startedAt, { riskLevel: tool.riskLevel, ok: true });
   let action: ToolActionHandle | undefined;
-  const visibleAction = shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode) && inputPassesSchema(tool, input) && !insideShownCall();
-  scope.shown = visibleAction;
+  const visibleAction = shouldShowActionCard(tool.name, tool.execution?.executionClass, activityMode) && inputPassesSchema(tool, input);
   // Preview-only nested plan steps are not actions the user should see happen.
   const finishTimelineEntry = visibleAction && options.previewOnly !== true ? context.actionTimeline?.begin(tool.name, input) : undefined;
   const recordedBefore = context.actionTimeline?.recorded ?? 0;
@@ -1080,10 +1037,7 @@ async function runToolInScope<Input>(
   } catch {
     // A local audit write failure must not turn a completed action into a second action.
   }
-  // A wrapper (key, click) that passes on its inner call's error is the same failure: log it once, with the inner detail.
-  if (!result.ok && options.previewOnly !== true && context.failureLog !== undefined && isDevFailure(result.error?.code)
-    && scope.logged?.has(result.error!.code) !== true) {
-    for (let outer = scope.parent; outer !== undefined; outer = outer.parent) (outer.logged ??= new Set()).add(result.error!.code);
+  if (!result.ok && options.previewOnly !== true && context.failureLog !== undefined && isDevFailure(result.error?.code)) {
     try {
       await context.failureLog.record(buildFailureEntry({
         sessionId: context.sessionId,

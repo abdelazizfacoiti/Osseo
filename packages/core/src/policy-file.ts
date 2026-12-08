@@ -8,9 +8,6 @@ import { stripBom } from "./text.js";
 /*
  * policy.toml: the rules a person can read and change in one file.
  *
- * An administrator may add a second, machine-wide file (managedPolicyFile) that can only tighten: ask or never.
- * For each call the stricter of its first match and the person's first match decides.
- *
  * Precedence, which is fixed:
  *   1. Floors: the blocked tier, typing into password / OTP / card fields, and password-manager
  *      apps. No rule can change these.
@@ -43,8 +40,6 @@ export interface PolicyRule {
   line: number;
   /** 1-based line of the last key of the rule. */
   endLine: number;
-  /** From the administrator's machine-wide file: the person's rules cannot loosen it. */
-  managed?: true;
 }
 
 export class PolicyParseError extends Error {
@@ -312,8 +307,6 @@ export interface PolicyOutcome {
   line?: number;
   note?: string;
   decision?: PolicyDecisionWord;
-  /** The deciding rule is the administrator's. */
-  managed?: true;
   /**
    * An allow rule downgrades an approval only when it names the action exactly, never through `any`.
    */
@@ -324,7 +317,7 @@ export interface PolicyOutcome {
 export const DEFAULT_POLICY_RULES: readonly PolicyRule[] = (["send", "upload", "delete", "pay"] as const).map((action) => ({ action, decision: "ask" as const, line: 0, endLine: 0 }));
 
 export function auditPolicySource(outcome: PolicyOutcome): string {
-  if (outcome.source === "policy_rule" && outcome.line !== undefined) return `${outcome.managed === true ? "managed_rule" : "policy_rule"}:${outcome.line}`;
+  if (outcome.source === "policy_rule" && outcome.line !== undefined) return `policy_rule:${outcome.line}`;
   return outcome.source;
 }
 
@@ -334,81 +327,20 @@ export function decidePolicy(
 ): PolicyOutcome {
   const category = actionCategory(call.tool, call.input, call.classification);
   if (call.floor === true || call.classification.riskLevel === "blocked") return { source: "floor", category };
-  const own = rules.filter((rule) => rule.managed !== true);
-  const index = own.findIndex((rule) => ruleMatches(rule, category, call.target));
-  const managed = rules.find((rule) => rule.managed === true && ruleMatches(rule, category, call.target));
-  const mine = index < 0 ? undefined : own[index]!;
-  // The stricter of the two decides, so neither the administrator's file nor the person's loosens the other.
-  if (managed !== undefined && (mine === undefined || STRICTNESS[managed.decision] >= STRICTNESS[mine.decision])) {
-    return { source: "policy_rule", category, line: managed.line, decision: managed.decision, managed: true, exact: managed.action === category, ...(managed.note === undefined ? {} : { note: managed.note }) };
-  }
-  if (mine === undefined) return { source: "classifier", category };
+  const index = rules.findIndex((rule) => ruleMatches(rule, category, call.target));
+  if (index < 0) return { source: "classifier", category };
+  const rule = rules[index]!;
   // Built-in defaults carry line 0: they describe the classifier, so they are reported as such.
-  if (mine.line === 0) return { source: "classifier", category, decision: mine.decision, exact: mine.action === category };
+  if (rule.line === 0) return { source: "classifier", category, decision: rule.decision, exact: rule.action === category };
   return {
     source: "policy_rule",
     category,
     ruleIndex: index + 1,
-    line: mine.line,
-    decision: mine.decision,
-    exact: mine.action === category,
-    ...(mine.note === undefined ? {} : { note: mine.note })
+    line: rule.line,
+    decision: rule.decision,
+    exact: rule.action === category,
+    ...(rule.note === undefined ? {} : { note: rule.note })
   };
-}
-
-const STRICTNESS: Record<PolicyDecisionWord, number> = { allow: 0, ask: 1, never: 2 };
-
-// ---------------------------------------------------------------------------
-// The administrator's file
-// ---------------------------------------------------------------------------
-
-/**
- * Where an administrator puts rules for everyone on the machine. A fixed path, not an environment variable: a
- * client's server settings must not be able to point it elsewhere.
- */
-export function defaultManagedPolicyFile(platform: NodeJS.Platform = process.platform): string {
-  if (platform === "win32") return "C:\\ProgramData\\Osseo\\policy.toml";
-  if (platform === "darwin") return "/Library/Application Support/Osseo/policy.toml";
-  return "/etc/osseo/policy.toml";
-}
-
-let managedFile = defaultManagedPolicyFile();
-let lastGoodManaged: readonly PolicyRule[] | undefined;
-
-/** Tests only. Nothing in the server or the CLI calls it. */
-export function setManagedPolicyFileForTests(file: string | undefined): void {
-  managedFile = file ?? defaultManagedPolicyFile();
-  lastGoodManaged = undefined;
-}
-
-export interface ManagedPolicy {
-  path: string;
-  exists: boolean;
-  rules: readonly PolicyRule[];
-  error?: { line: number; message: string };
-}
-
-/** Read on every call (it is small), so an administrator's change applies at once. */
-export async function loadManagedPolicy(): Promise<ManagedPolicy> {
-  const file = managedFile;
-  try {
-    const rules = parsePolicy(stripBom(await readFile(file, "utf8")));
-    const loose = rules.find((rule) => rule.decision === "allow");
-    if (loose !== undefined) throw new PolicyParseError(loose.line, "a managed rule may only be ask or never");
-    lastGoodManaged = rules.map((rule) => ({ ...rule, managed: true as const }));
-    return { path: file, exists: true, rules: lastGoodManaged };
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      lastGoodManaged = undefined;
-      return { path: file, exists: false, rules: [] };
-    }
-    const line = error instanceof PolicyParseError ? error.line : 0;
-    const message = error instanceof Error ? error.message : "the managed policy could not be read";
-    // Fail closed: the administrator's intent is unknown, so keep their last good rules, else refuse everything.
-    const closed: PolicyRule = { action: "any", decision: "never", note: "the managed policy file cannot be read", line, endLine: line, managed: true };
-    return { path: file, exists: true, rules: lastGoodManaged ?? [closed], error: { line, message } };
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -477,8 +409,6 @@ export interface LoadedPolicy {
   exists: boolean;
   path: string;
   error?: { line: number; message: string };
-  /** The administrator's file. Its rules are also in `rules`, marked `managed`. */
-  managed?: ManagedPolicy;
 }
 
 const cache = new Map<string, { key: string; loaded: LoadedPolicy }>();
@@ -488,14 +418,8 @@ export function invalidatePolicyCache(osseoDir?: string): void {
   else cache.delete(path.resolve(osseoDir));
 }
 
-/** The person's policy.toml and the administrator's rules, if any. */
-export async function loadPolicy(osseoDir: string): Promise<LoadedPolicy> {
-  const [own, managed] = await Promise.all([loadOwnPolicy(osseoDir), loadManagedPolicy()]);
-  return managed.exists ? { ...own, rules: [...managed.rules, ...own.rules], managed } : own;
-}
-
 /** Reads policy.toml, again whenever its mtime or size changes. */
-async function loadOwnPolicy(osseoDir: string): Promise<LoadedPolicy> {
+export async function loadPolicy(osseoDir: string): Promise<LoadedPolicy> {
   const file = policyFilePath(osseoDir);
   const dir = path.resolve(osseoDir);
   let info;
@@ -635,7 +559,7 @@ export async function removeRule(osseoDir: string, index: number): Promise<void>
 
 export type AlwaysAllowResult =
   | { written: true; index: number; rule: NewPolicyRule }
-  | { written: false; reason: "no_category" | "not_approvable" | "blocked" | "unknown_app" | "already_allowed" | "policy_invalid" | "write_failed" | "managed"; message: string };
+  | { written: false; reason: "no_category" | "not_approvable" | "blocked" | "unknown_app" | "already_allowed" | "policy_invalid" | "write_failed"; message: string };
 
 export const ALWAYS_ALLOW_NOTE = "added from an approval prompt";
 /** Only these ever need an approval, so only these can be remembered. */
@@ -672,10 +596,6 @@ export async function applyAlwaysAllow(
   };
   const problem = validateNewRule(rule);
   if (problem !== undefined) return { written: false, reason: "policy_invalid", message: `${problem}. Approved once only.` };
-  const managed = await loadManagedPolicy();
-  if (managed.rules.some((entry) => ruleMatches(entry, category as PolicyAction, { app: hasApp ? app : undefined, site: hasSite ? site.toLowerCase().replace(/^\*?\./, "") : undefined }))) {
-    return { written: false, reason: "managed", message: "Your administrator's policy asks for this each time, so it was approved once only." };
-  }
   try {
     const text = await readPolicyText(osseoDir);
     const existing = parsePolicy(text);

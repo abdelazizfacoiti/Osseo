@@ -108,8 +108,6 @@ The screen edge shows the state at a glance, and the panel on the right keeps a 
 - **Picks the best route.** Browser pages and accessibility trees come before screenshots and pixel clicks.
 - **Fast.** On our benchmark a verified key takes 0.4 s and reading a window takes 50 ms with an accessibility tree. `steps` and `key {sequence}` batch routine work into one call ([measurements](docs/notes/speed-plan.md)).
 - **Drives a browser** on its own Chrome profile, never yours.
-- **Works in the background** on its own hidden display when you ask, several agents or several jobs (lanes) at once, while you keep using your screen.
-- **Control panel** in your browser (`osseo panel`) for agents, approvals, settings and rules.
 - **Files and shell**, with protected system paths blocked.
 - **Tasks and workflows.** Save steps as workflows and run them on a schedule.
 - **Guide mode.** For apps the agent must not drive, it shows you where to click instead.

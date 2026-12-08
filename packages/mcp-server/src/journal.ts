@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { redactSensitiveText } from "@osseo/core";
 import type { OsseoMcpContext } from "./context.js";
 import { recallView } from "./view-registry.js";
-import { viewScope } from "./view-scope.js";
 
 /*
  * The session journal: what the agent did through the numbered actions, kept so the person can
@@ -188,7 +187,7 @@ export async function recordNumbered(context: OsseoMcpContext, tool: string, inp
     return;
   }
   const number = typeof input.n === "number" ? input.n : undefined;
-  const view = number === undefined ? undefined : recallView(typeof input.view === "string" ? input.view : undefined, Date.now(), viewScope(context));
+  const view = number === undefined ? undefined : recallView(typeof input.view === "string" ? input.view : undefined);
   const target = number === undefined ? undefined : view?.targets.get(number);
   await recordStep(context, {
     tool,

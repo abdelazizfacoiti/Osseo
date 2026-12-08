@@ -63,14 +63,4 @@ describe("view registry", () => {
     expect(await lookupTarget({ view: view.id, n: 2 }, bounds, 1100)).toMatchObject({ ok: false, code: "target_blocked" });
     expect(await lookupTarget({ view: view.id, n: 3 }, bounds, 1100)).toMatchObject({ ok: true });
   });
-
-  it("keeps each session's (or lane's) views to itself, also for the same window id", async () => {
-    const target: ViewTarget = { kind: "dom", ref: "e1", role: "button", name: "Go", enabled: true, blocked: false };
-    const a = rememberView({ scope: "session-a", windowKey: "browser", source: "dom", targets: new Map([[1, target]]) }, 1000);
-    const b = rememberView({ scope: "session-b", windowKey: "browser", source: "dom", targets: new Map([[1, target]]) }, 1001);
-    expect(recallView(undefined, 1002, "session-a")?.id).toBe(a.id);
-    expect(recallView(undefined, 1002, "session-b")?.id).toBe(b.id);
-    expect(recallView(a.id, 1002, "session-b")).toBeUndefined();
-    expect(await lookupTarget({ view: a.id, n: 1, scope: "session-b" }, async () => undefined, 1002)).toMatchObject({ ok: false, code: "view_unknown" });
-  });
 });

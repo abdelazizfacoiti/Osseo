@@ -80,8 +80,6 @@ interface RawAccessibilityNode {
   sensitive?: boolean;
   hidden?: boolean;
   enabled?: boolean | null;
-  active?: boolean;
-  toolkit?: string;
   children?: RawAccessibilityNode[];
 }
 
@@ -145,7 +143,7 @@ type AccessibilityBackendResult =
       supported: true;
       backend: string;
       reason: string;
-      root?: RawAccessibilityNode | null;
+      root?: RawAccessibilityNode;
       nodeCount?: number;
       truncated?: boolean;
       redacted?: boolean;
@@ -247,7 +245,6 @@ function sessionInfo(context: LinuxAccessibilityContext = {}): SessionInfo {
 
 const ACCESSIBILITY_SCRIPT = String.raw`
 import json
-import os
 import sys
 
 def emit(payload):
@@ -308,9 +305,19 @@ def role_name(node):
         return "unknown"
 
 def state_flags(node):
-    # AT-SPI has no password state: the role is what marks a password field. "hidden" is not derived from the
-    # SHOWING state: toolkits set it unevenly, and see would drop controls that are on screen.
-    return role_name(node) == "password text", False
+    sensitive = False
+    hidden = False
+
+    try:
+        state_set = node.getState()
+        if state_set.contains(pyatspi.STATE_PASSWORD_TEXT):
+            sensitive = True
+        if not state_set.contains(pyatspi.STATE_SHOWING):
+            hidden = True
+    except Exception:
+        pass
+
+    return sensitive, hidden
 
 def safe_text(node, include_text, sensitive, hidden):
     if not include_text or sensitive or hidden:
@@ -496,11 +503,6 @@ app_name_filter = input_data.get("appName")
 window_id_filter = input_data.get("windowId")
 pid_filter = input_data.get("pid")
 element_id_filter = input_data.get("elementId")
-target_path = element_id_filter.split(":", 1)[1] if isinstance(element_id_filter, str) and ":" in element_id_filter else None
-
-def on_target_path(parts):
-    walked = "/".join(parts)
-    return target_path == walked or target_path.startswith(walked + "/")
 query = normalize(input_data.get("query"))
 role_hint = normalize(input_data.get("role"))
 action_name = normalize(input_data.get("actionName"))
@@ -712,10 +714,6 @@ def visit(node, depth, root_index, path_parts, app_name_ctx, window_title_ctx):
             child_count = 0
 
         for child_index in range(child_count):
-            # An element id is the path of child indices: only the branch leading to it is walked (a whole GTK 4
-            # app took most of a second per press).
-            if target_path is not None and not on_target_path(path_parts + [str(child_index)]):
-                continue
             try:
                 child = node.getChildAtIndex(child_index)
             except Exception:
@@ -752,196 +750,11 @@ def visit(node, depth, root_index, path_parts, app_name_ctx, window_title_ctx):
         "sensitive": sensitive,
         "hidden": hidden
     }
-    # A window says whether it is the focused one, and the app names its toolkit: GTK 4 reports positions relative
-    # to its window even when asked for screen positions, and the caller corrects them with the window's origin.
-    if role in ("frame", "window", "dialog", "alert", "file chooser"):
-        try:
-            result["active"] = bool(node.getState().contains(pyatspi.STATE_ACTIVE))
-        except Exception:
-            pass
-    if role == "application":
-        try:
-            result["toolkit"] = f"{node.toolkitName or ''} {node.toolkitVersion or ''}".strip()[:40]
-        except Exception:
-            pass
 
     if children:
         result["children"] = children
 
     return result
-
-def cached_tree(root_index, root):
-    """
-    GTK 4 answers one AT-SPI call in ~10 ms, and a node-by-node walk made ~10 calls per node (gnome-calculator: 0.9 s).
-    Its Cache interface returns every node's role, name, states and place in one call (~30 ms); only positions and
-    text are then asked per node. The result matches the walk's: same ids, roles, names and flags. None means
-    "walk instead" (another toolkit, no cache, anything unexpected).
-    """
-    import gi
-    gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi, Gio, GLib
-    try:
-        toolkit = f"{root.toolkitName or ''} {root.toolkitVersion or ''}".strip()
-    except Exception:
-        return None
-    if not toolkit.upper().startswith("GTK 4"):
-        return None
-    address = os.environ.get("AT_SPI_BUS_ADDRESS")
-    if not address:
-        # A normal login has no variable: the session bus's org.a11y.Bus gives the address, as it does to every app.
-        try:
-            session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            address = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None, None, 0, 1000, None).unpack()[0]
-        except Exception:
-            address = None
-    pid = safe_pid(root)
-    if not address or pid is None:
-        return None
-    conn = Gio.DBusConnection.new_for_address_sync(address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
-    def call(bus, path, iface, method, args=None, timeout=1500):
-        return conn.call_sync(bus, path, iface, method, args, None, 0, timeout, None).unpack()
-    bus = None
-    for name in call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames")[0]:
-        if not name.startswith(":"):
-            continue
-        try:
-            if call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)), 500)[0] == pid:
-                bus = name
-                break
-        except Exception:
-            continue
-    if bus is None:
-        return None
-
-    def load_items(items):
-        nodes = {}
-        children = {}
-        for item in items:
-            ref, _app, parent, index, child_count, interfaces, name, role, description, states = item
-            path = ref[1]
-            bits = (int(states[1]) << 32) | int(states[0]) if len(states) >= 2 else 0
-            nodes[path] = {"index": int(index), "count": int(child_count), "interfaces": interfaces, "name": name, "role": int(role), "description": description, "bits": bits}
-            children.setdefault(parent[1], []).append(path)
-        return nodes, children
-    root_path = "/org/a11y/atspi/accessible/root"
-
-    def run_batch(requests):
-        """Sends (path, interface, method, args, store) calls together and waits for all of them (2 s at most)."""
-        pending = {"n": 0}
-        loop = GLib.MainLoop()
-        def done(store, key):
-            def finish(source, result):
-                try:
-                    value = source.call_finish(result).unpack()[0]
-                    if store is not None:
-                        store[key] = value
-                except Exception:
-                    pass
-                pending["n"] -= 1
-                if pending["n"] == 0:
-                    loop.quit()
-            return finish
-        for path, iface, method, args, store in requests:
-            pending["n"] += 1
-            conn.call(bus, path, iface, method, args, None, 0, 1500, None, done(store, path))
-        if pending["n"] > 0:
-            GLib.timeout_add(2000, loop.quit)
-            loop.run()
-
-    # GTK 4 fills its cache as objects are first asked for: a fresh app, or a menu never opened, lists only part of
-    # the tree. Asking an incomplete node for its children creates them; a round per level makes the cache whole, or the
-    # tree is walked instead.
-    # One round fills about one level of the tree; a GTK 4 window is rarely deeper than 16 (calculator: 9).
-    for _round in range(16):
-        nodes, children = load_items(call(bus, "/org/a11y/atspi/cache", "org.a11y.atspi.Cache", "GetItems", None, 2000)[0])
-        missing = [path for path, info in nodes.items() if path != root_path and len(children.get(path, [])) < info["count"]]
-        if not missing:
-            break
-        run_batch([(path, "org.a11y.atspi.Accessible", "GetChildren", None, None) for path in missing[:400]])
-    else:
-        return None
-    if root_path not in children or len(nodes) > 3000:
-        return None
-    # Positions and text, asked for every node at once (in flight together) instead of one call after another.
-    extents = {}
-    texts = {}
-    requests = []
-    for path, info in nodes.items():
-        if "org.a11y.atspi.Component" in info["interfaces"]:
-            requests.append((path, "org.a11y.atspi.Component", "GetExtents", GLib.Variant("(u)", (0,)), extents))
-        if include_text and "org.a11y.atspi.Text" in info["interfaces"]:
-            requests.append((path, "org.a11y.atspi.Text", "GetText", GLib.Variant("(ii)", (0, 200)), texts))
-    run_batch(requests)
-    has = lambda bits, state: bool(bits & (1 << int(state)))
-    count = {"n": 0, "truncated": False}
-
-    def build(path, depth, parts):
-        if count["n"] >= max_nodes:
-            count["truncated"] = True
-            return None
-        count["n"] += 1
-        info = nodes[path]
-        role = normalize(Atspi.role_get_name(info["role"])) or "unknown"
-        secret = role == "password text"
-        result = {
-            "id": f"{pid}:{'/'.join(parts)}",
-            "role": role,
-            "name": clamp_text(info["name"]),
-            "text": None,
-            "description": None if secret else clamp_text(info["description"]),
-            "bounds": None,
-            "enabled": has(info["bits"], Atspi.StateType.ENABLED) or has(info["bits"], Atspi.StateType.SENSITIVE),
-            "sensitive": secret,
-            "hidden": False
-        }
-        if path in extents:
-            x, y, width, height = extents[path]
-            result["bounds"] = {"x": int(x), "y": int(y), "width": int(width), "height": int(height)}
-        if not secret and path in texts and texts[path]:
-            result["text"] = clamp_text(texts[path])
-        if role in ("frame", "window", "dialog", "alert", "file chooser"):
-            result["active"] = has(info["bits"], Atspi.StateType.ACTIVE)
-        kids = []
-        if depth < max_depth:
-            for child in sorted(children.get(path, []), key=lambda item: nodes[item]["index"]):
-                built = build(child, depth + 1, parts + [str(nodes[child]["index"])])
-                if built is not None:
-                    kids.append(built)
-        elif children.get(path):
-            count["truncated"] = True
-        if kids:
-            result["children"] = kids
-        return result
-
-    top = []
-    for child in sorted(children[root_path], key=lambda item: nodes[item]["index"]):
-        if child not in nodes:
-            continue
-        built = build(child, 1, [str(root_index), str(nodes[child]["index"])])
-        if built is not None:
-            top.append(built)
-    count["n"] += 1
-    app_node = {"id": f"{pid}:{root_index}", "role": "application", "name": safe_name(root), "text": None, "description": safe_description(root), "bounds": None, "enabled": safe_enabled(root), "sensitive": False, "hidden": False, "toolkit": toolkit[:40]}
-    if top:
-        app_node["children"] = top
-    return app_node, count["n"], count["truncated"]
-
-if mode == "tree" and len(roots) == 1 and os.environ.get("OSSEO_NO_ATSPI_CACHE") != "1":
-    try:
-        cached = cached_tree(*roots[0])
-    except Exception:
-        cached = None
-    if cached is not None:
-        emit({
-            "supported": True,
-            "backend": "atspi",
-            "reason": "Read accessibility data through AT-SPI.",
-            "root": cached[0],
-            "nodeCount": cached[1],
-            "truncated": cached[2],
-            "redacted": False
-        })
-        raise SystemExit(0)
 
 if mode == "tree":
     root_index, root = roots[0]
@@ -1207,8 +1020,8 @@ function normalizeAccessibilityStringOrFallback(value: unknown, fallback: string
   return normalizeAccessibilityString(value, limit) ?? fallback;
 }
 
-function redactNode(node: RawAccessibilityNode | null | undefined): AccessibilityTreeNode | undefined {
-  if (node === undefined || node === null) {
+function redactNode(node: RawAccessibilityNode | undefined): AccessibilityTreeNode | undefined {
+  if (node === undefined) {
     return undefined;
   }
 
@@ -1247,14 +1060,6 @@ function redactNode(node: RawAccessibilityNode | null | undefined): Accessibilit
 
   if (node.hidden === true) {
     result.hidden = true;
-  }
-
-  if (typeof node.active === "boolean") {
-    result.active = node.active;
-  }
-
-  if (typeof node.toolkit === "string" && node.toolkit !== "") {
-    result.toolkit = node.toolkit;
   }
 
   if (node.children !== undefined && node.children.length > 0) {
@@ -1522,9 +1327,6 @@ export async function getLinuxAccessibilityTree(
 
   if (root !== undefined) {
     tree.root = root;
-  } else if (result.root === null) {
-    // The app is not on the accessibility bus (it has not registered yet, or it runs elsewhere): say so instead of an empty tree.
-    return { ...tree, supported: false, reason: "The app was not found on the accessibility bus. It may still be starting, or it does not expose accessibility." };
   }
 
   return tree;

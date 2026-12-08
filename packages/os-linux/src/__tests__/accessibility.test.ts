@@ -1,5 +1,3 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   findLinuxAccessibilityElements,
@@ -461,29 +459,5 @@ describe("Linux accessibility helpers", () => {
         }
       )
     ).toBe("guide_only");
-  });
-});
-
-describe("password fields in the accessibility script", () => {
-  it("are sensitive by role, so their text is never returned", () => {
-    const source = readFileSync(new URL("../accessibility.ts", import.meta.url), "utf8");
-    const part = source.slice(source.indexOf("def role_name(node):"), source.indexOf("def safe_bounds(node):"));
-    const program = [
-      "def normalize(v): return str(v or '').strip().lower()",
-      "def clamp_text(v): return v",
-      part,
-      "class Field:",
-      "    def __init__(self, role): self.role = role",
-      "    def getRoleName(self): return self.role",
-      "    def queryText(self):",
-      "        class T:",
-      "            characterCount = 6",
-      "            def getText(self, a, b): return 'hunter'",
-      "        return T()",
-      "for role in ('password text', 'entry'):",
-      "    sensitive, hidden = state_flags(Field(role))",
-      "    print(sensitive, hidden, safe_text(Field(role), True, sensitive, hidden))"
-    ].join("\n");
-    expect(execFileSync("python3", ["-c", program], { encoding: "utf8" }).trim().split("\n")).toEqual(["True False None", "False False hunter"]);
   });
 });

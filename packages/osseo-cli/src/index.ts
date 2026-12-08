@@ -1,15 +1,14 @@
 #!/usr/bin/env node
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
-import { closeSync, existsSync, openSync, writeFileSync } from "node:fs";
+import { chmod, cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { closeSync, constants, existsSync, openSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSessionRunState, requestSessionFlag, clearSessionFlag, readSha256Sidecar, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
+import { OSSEO_CONFIG_SCHEMA_VERSION, OSSEO_VERSION, describeDesktopPlatform, acceptConfirmation, alwaysAllowFromConfirmation, clearMemory, deleteMemory, listMemory, deleteWorkflow, listWorkflows, loadWorkflow, beginTakeover, clearActiveTaskApproval, clearPause, clearStop, defaultOsseoHome, defaultPublicConfigPath, endHandoff, endTakeover, legacyConfigPath, listConfirmations, loadOsseoConfig, normalizeSha256, readActiveTaskApproval, readActivityStatus, readHandoff, readRunState, readSha256Sidecar, redactLocalPath, rejectConfirmation, requestPause, requestStop, sha256File, stripBom, transitionTask } from "@osseo/core";
 import { probeWindowsDesktop } from "@osseo/os-windows";
 import { renderTaskHtml, renderTaskMarkdown } from "./task-export.js";
-import { helpFor, TOP_HELP, wantsHelp } from "./help.js";
-import { doctorText } from "./doctor-text.js";
+import { COMMAND_USAGE, TOP_USAGE, wantsHelp } from "./help.js";
 import { attentionCli } from "./attention.js";
 import { parseFlags } from "./flags.js";
 import { policyCommand } from "./policy.js";
@@ -18,9 +17,7 @@ import { viewerCommand } from "./viewer.js";
 import { trayCommand } from "./tray.js";
 import { portalCommand } from "./portal.js";
 import { journalCommand } from "./journal-cli.js";
-import { auditCommand } from "./audit-cli.js";
-import { failureLogFile, failuresCommand } from "./failures-cli.js";
-import { panelCommand } from "./panel/command.js";
+import { failuresCommand } from "./failures-cli.js";
 import { runGuide, type GuideClient } from "./guide.js";
 import { hostCommand, hostDoctorLine } from "./host.js";
 import { shortcutCommand } from "./shortcut.js";
@@ -122,21 +119,6 @@ async function configPath(): Promise<Output> {
     if (a !== b) warnings.push(`${other} also exists with different settings and is ignored. Move your changes into ${active}.`);
   }
   return { ok: true, command: "config path", data: lines.join("\n"), warnings };
-}
-/**
- * `osseo placement [foreground|background]`: shows or sets where new agent sessions start. A running session keeps
- * its own placement (the agent changes it with status { placement } when the person asks).
- */
-async function placementCommand(value: string | undefined): Promise<Output> {
-  const file = existsSync(publicConfig) ? publicConfig : legacyConfigPath(home);
-  const current = await readJson(file) ?? {};
-  const execution = (typeof current.execution === "object" && current.execution !== null && !Array.isArray(current.execution) ? current.execution : {}) as Record<string, unknown>;
-  const now = execution.placement === "background" ? "background" : "foreground";
-  if (value === undefined) return { ok: true, command: "placement", data: { placement: now, note: "New agent sessions start here. A running session keeps its own; ask the agent to work in the background or on your screen to move it." } };
-  if (value !== "foreground" && value !== "background") return fail("placement", "usage: osseo placement [foreground|background]");
-  const next = { ...current, execution: { ...execution, placement: value } };
-  await safeWrite(file, JSON.stringify(next, null, 2) + "\n");
-  return { ok: true, command: "placement", data: { placement: value, previous: now, note: "New agent sessions start here. Sessions already running keep their placement." } };
 }
 async function configShow(): Promise<Output> { return { ok: true, command: "config show", data: redact(await configObject()) }; }
 async function setup(flags: ReturnType<typeof parseFlags>): Promise<Output> {
@@ -522,25 +504,6 @@ async function agentCommand(args: ReturnType<typeof parseFlags>): Promise<Output
     const [runState, approval, handoff] = await Promise.all([readRunState(agentHome), readActiveTaskApproval(agentHome), readHandoff(agentHome)]);
     return { ok: true, command: "agent status", data: { runState, activeTaskApproval: approval ?? null, handoff } };
   }
-  // --session <id>: one agent only (the agents window's per-agent buttons). Its own pause and stop; the shared flags,
-  // takeover and the task approval stay as they are.
-  const session = args.values.get("session");
-  if (session !== undefined) {
-    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(session)) return fail("agent", "bad_session_id");
-    if (action === "stop" || action === "pause") {
-      const reason = args.values.get("reason") ?? (action === "stop" ? "Stopped for this agent from the agents window" : "Paused for this agent from the agents window");
-      await requestSessionFlag(agentHome, session, action, reason);
-      return { ok: true, command: `agent ${action}`, data: { session, own: await readSessionRunState(agentHome, session) } };
-    }
-    if (action === "resume") {
-      const both = !args.flags.has("stop") && !args.flags.has("pause");
-      if (both || args.flags.has("pause")) await clearSessionFlag(agentHome, session, "pause");
-      if (both || args.flags.has("stop")) await clearSessionFlag(agentHome, session, "stop");
-      return { ok: true, command: "agent resume", data: { session, own: await readSessionRunState(agentHome, session), runState: await readRunState(agentHome) } };
-    }
-    if (action === "status") return { ok: true, command: "agent status", data: { session, runState: await readRunState(agentHome, session), own: await readSessionRunState(agentHome, session) } };
-    return fail("agent", "usage: osseo agent pause|stop|resume [--pause|--stop]|status --session <id>");
-  }
   if (action === "stop") {
     const reason = args.values.get("reason") ?? "cli_agent_stop";
     await requestStop(agentHome, reason);
@@ -581,7 +544,7 @@ async function agentCommand(args: ReturnType<typeof parseFlags>): Promise<Output
     if (clearPauseFlag) await clearPause(agentHome);
     return { ok: true, command: "agent resume", data: { runState: await readRunState(agentHome), cleared: { stop: clearStopFlag, takeover: clearTakeoverFlag, pause: clearPauseFlag } } };
   }
-  return fail("agent", "usage: osseo agent status|pause [--reason text]|stop [--reason text]|takeover-begin [--reason text]|resume --stop|--takeover|--pause, each with --session <id> for one agent (pause, stop, resume, status)");
+  return fail("agent", "usage: osseo agent status|pause [--reason text]|stop [--reason text]|takeover-begin [--reason text]|resume --stop|--takeover|--pause");
 }
 
 async function capabilitiesCommand(args?: ReturnType<typeof parseFlags>): Promise<Output> {
@@ -837,14 +800,15 @@ async function scheduleCommand(sub: string | undefined, args: ReturnType<typeof 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   if (wantsHelp(argv)) {
-    process.stdout.write(`${helpFor(argv)}\n`);
+    const command = argv.find((item) => !item.startsWith("-") && item !== "help");
+    process.stdout.write(`${command !== undefined && COMMAND_USAGE[command] !== undefined ? `usage: ${COMMAND_USAGE[command]}` : `usage: ${TOP_USAGE}`}\n`);
     return 0;
   }
   const args = parseFlags(argv); const json = args.flags.has("json"); const [top, sub] = args.positional; let result: Output;
   try {
-    if (top === undefined) result = { ok: true, command: "help", data: TOP_HELP };
+    if (top === undefined) result = { ok: true, command: "help", data: TOP_USAGE };
     else if (top === "version") result = { ok: true, command: "version", data: { version: OSSEO_VERSION, platform: process.platform, architecture: process.arch } };
-    else if (top === "doctor") { result = await doctor(); if (!json) { const report = result.data as Json; const text = doctorText(report); const platform = report.desktopPlatform as { control?: string; guidance?: string[] } | undefined; if (platform?.control === "full") result = { ...result, warnings: (result.warnings ?? []).filter((warning) => !platform.guidance?.includes(warning)) }; result = { ...result, data: text, ...(result.ok ? {} : { error: `${result.error ?? "settings are not valid"}\n${text}` }) }; } }
+    else if (top === "doctor") result = await doctor();
     else if (top === "setup") result = sub === "deps" ? await setupDeps(args) : sub === "guide" ? await setupGuide(args) : await setup(args);
     else if (top === "start") result = await start(args);
     else if (top === "stop") result = await stop();
@@ -858,12 +822,6 @@ async function main(): Promise<number> {
     else if (top === "permissions") result = await permissionsCommand();
     else if (top === "sessions") result = await sessionsCommand();
     else if (top === "integrations") result = await integrationsCommand(sub, args);
-    else if (top === "placement") result = await placementCommand(sub);
-    else if (top === "panel") {
-      const legacy = legacyConfigPath(home);
-      const configFile = existsSync(publicConfig) ? publicConfig : existsSync(legacy) ? legacy : publicConfig;
-      result = await panelCommand(argv.slice(argv.indexOf("panel") + 1), { agentHome, configFile, failureLog: await failureLogFile(agentHome), cliEntry: fileURLToPath(import.meta.url) });
-    }
     else if (top === "config") result = sub === "validate" ? await configValidate() : sub === "path" ? await configPath() : await configShow();
     else if (top === "update") result = await update(args);
     else if (top === "uninstall") result = await uninstall(args);
@@ -880,7 +838,6 @@ async function main(): Promise<number> {
     else if (top === "shortcut") result = await shortcutCommand(argv.slice(argv.indexOf("shortcut") + 1), agentHome);
     else if (top === "host") result = await hostCommand(argv.slice(argv.indexOf("host") + 1), agentHome, { hostEntry: path.join(path.dirname(mcpEntry()), "host", "main.js") });
     else if (top === "journal") result = await journalCommand(argv.slice(argv.indexOf("journal") + 1), agentHome, { mcpEntry: mcpEntry() });
-    else if (top === "audit") result = await auditCommand(argv.slice(argv.indexOf("audit") + 1), agentHome);
     else if (top === "failures") result = await failuresCommand(argv.slice(argv.indexOf("failures") + 1), agentHome);
     else result = fail(top, "unknown_command");
   } catch (error) { result = fail(top ?? "osseo", error instanceof Error ? error.message : "command_failed"); }

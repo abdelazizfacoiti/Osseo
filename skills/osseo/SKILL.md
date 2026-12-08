@@ -80,19 +80,6 @@ no structure; use the picture and `click { x, y }` as a last resort: x and y are
     `steps { steps: [...] }` for a known series of clicks, keys and typing: the window is checked
     once at the end of the plan, and approvals and Stop still apply to every step. Add
     `expect` to a step that must be proven, and keep single calls for the moment you need to look.
-11. **Where you work.** Sessions start on the person's screen (foreground). Only when the person asks
-    for background work, call `status { placement: "background" }`: this session moves to its own
-    hidden display, which the person watches in the Osseo agents window, and other sessions stay where
-    they are. There you cannot reach windows on the person's screen (`window_on_person_screen`): open
-    the app or site again. If a site needs a login, `ask` the person to press Take control on your tile
-    and log in; the login is kept for later background sessions. `status { placement: "foreground" }`
-    comes back. `status` always says where you are.
-12. **Several things at once (background).** Independent jobs (a web search, an app, a document) can
-    run in parallel lanes: pass `lane: 2`, `3` or `4` on `open`, `see`, `click`, `type`, `key`,
-    `scroll`, `drag`, `wait`, `windows` and `steps`, and send the calls for different lanes in the
-    same turn. Each lane is its own display with its own windows, browser and numbers from `see`
-    (always pass the same `lane` to the calls that use those numbers). Lane 1 (or no `lane`) is the
-    session's own display. Lanes close when the session leaves background or ends.
 
 ## Other tools
 

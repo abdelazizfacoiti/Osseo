@@ -84,14 +84,6 @@ describe("x,y are pixels of the picture see returned", () => {
     expect(calls.length).toBe(0);
   });
 
-  it("refuses picture pixels when another window is active than the pictured one", async () => {
-    const view = rememberView({ windowKey: "other-window", source: "ocr", targets: new Map() });
-    setPicture(view.id, { scale: 0.5, origin: { x: 100, y: 50 } });
-    const result = await call("click", { x: 100, y: 40 });
-    expect(result).toMatchObject({ ok: false, error: { code: "view_stale" } });
-    expect(calls.length).toBe(0);
-  });
-
   it("scroll and drag map the same way", async () => {
     withPicture();
     await call("scroll", { x: 100, y: 40, direction: "down" });
@@ -109,18 +101,6 @@ describe("click", () => {
     expect(result.tool).toBe("click");
     expect(result.ok).toBe(true);
     expect(result.observations).toContain("Call see again before using numbers: the screen may have changed.");
-  });
-
-  it("presses and fills controls of an app without positions (GTK 4) through accessibility", async () => {
-    const view = seen([[1, screen({ elementId: "0/1/4", pid: 42, positionUnknown: true })], [2, screen({ role: "text", name: "Display", elementId: "0/1/2", pid: 42, positionUnknown: true })]]);
-    await call("click", { n: 1, view: view.id });
-    await call("type", { n: 2, view: view.id, text: "12" });
-    expect(calls).toEqual([
-      { name: "ui.activate", input: { elementId: "0/1/4", pid: 42 } },
-      { name: "ui.set_text", input: { elementId: "0/1/2", pid: 42, value: "12" } }
-    ]);
-    const right = await call("click", { n: 1, view: view.id, button: "right" });
-    expect(right.error?.code).toBe("position_unknown");
   });
 
   it("defaults to the newest view", async () => {
@@ -312,12 +292,6 @@ describe("open, windows, wait, ask, steps, status", () => {
     expect(tools.get("open")!.inputSchema.safeParse({}).success).toBe(false);
   });
 
-  it("open: an app with a file passes the file on; a file without an app is refused", async () => {
-    await call("open", { app: "gnome-text-editor", file: "/tmp/notes.txt" });
-    expect(calls[0]).toEqual({ name: "app.open", input: { appName: "gnome-text-editor", file: "/tmp/notes.txt" } });
-    expect(tools.get("open")!.inputSchema.safeParse({ url: "https://x", file: "/tmp/a" }).success).toBe(false);
-  });
-
   it("windows lists, or focuses by id", async () => {
     await call("windows", {});
     await call("windows", { focus: "w2" });
@@ -332,7 +306,7 @@ describe("open, windows, wait, ask, steps, status", () => {
     await call("wait", { window: "Save As" });
     expect(calls).toEqual([
       { name: "browser.wait_for", input: { text: "Saved", timeoutMs: 3000 } },
-      { name: "computer.wait_for", input: { titleMatches: "Save As", timeoutMs: 10000 } }
+      { name: "computer.wait_for", input: { windowAppears: { title: "Save As" }, timeoutMs: 10000 } }
     ]);
   });
 
@@ -385,16 +359,5 @@ describe("key sequence", () => {
     const tool = tools.get("key")!;
     expect(tool.inputSchema.safeParse({}).success).toBe(false);
     expect(tool.inputSchema.safeParse({ keys: "a", sequence: ["b"] }).success).toBe(false);
-  });
-});
-
-describe("wait", () => {
-  it("ends at once with the pause when the person pauses during a text wait", async () => {
-    reply = (name) => name === "vision.find_text_on_screen" ? { ok: false, data: null, error: { code: "pause_requested", message: "Paused by the person." } } : {};
-    const started = Date.now();
-    const result = await call("wait", { text: "Done", timeoutMs: 5000 });
-    expect(result.ok).toBe(false);
-    expect(result.error.code).toBe("pause_requested");
-    expect(Date.now() - started).toBeLessThan(1500);
   });
 });

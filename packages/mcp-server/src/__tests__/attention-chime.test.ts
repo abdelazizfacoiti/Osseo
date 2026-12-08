@@ -37,8 +37,7 @@ describe("attention chime", () => {
     const played: string[] = [];
     const chime = new AttentionChime({ osseoDir: await home(), intervalMs: 30, play: (file) => played.push(file) });
     chime.start(async () => waiting);
-    // Wait for the second chime instead of a fixed time: a loaded machine runs the timers late.
-    for (let i = 0; i < 200 && played.length < 2; i += 1) await sleep(20);
+    await sleep(120);
     expect(played.length).toBeGreaterThanOrEqual(2);
     expect(played[0]).toMatch(/attention-chime\.wav$/);
     waiting = false;

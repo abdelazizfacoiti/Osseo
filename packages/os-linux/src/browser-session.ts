@@ -52,7 +52,7 @@ export interface BrowserElementInfo {
 }
 
 export interface BrowserOpenResult { opened: boolean; url: string; title: string; headless: boolean; reason?: string }
-export interface BrowserActionResult { ok: boolean; reason?: string; url?: string; title?: string; navigated?: boolean; domChanged?: boolean; /** For element_obscured: the tag and role of what lies on top, never its text. */ cover?: string }
+export interface BrowserActionResult { ok: boolean; reason?: string; url?: string; title?: string; navigated?: boolean; domChanged?: boolean }
 
 export interface BrowserSelectResult extends BrowserActionResult { selected?: string; options?: string[] }
 export interface BrowserWaitResult { matched: boolean; elapsedMs: number; url: string; title: string }
@@ -151,12 +151,6 @@ export function findChromeExecutable(env: NodeJS.ProcessEnv = process.env, searc
  * into SW_HIDE in the child's start-up info, and Chrome's first window honours it, so a headed Chrome would run
  * with a window nobody can see (and `see` could not find it by title).
  */
-/**
- * Chrome that cannot update itself (a .deb without the updater running, a profile of its own) shows a "Can't update
- * Chrome" bubble over every page, which covers the agent's view and its picture. This tells it the build is current.
- */
-export const CHROME_NO_UPDATE_BUBBLE = "--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT";
-
 export function chromeSpawnOptions(headless: boolean, env: NodeJS.ProcessEnv): { stdio: "ignore"; env: NodeJS.ProcessEnv; windowsHide?: true } {
   return { stdio: "ignore", env, ...(headless ? { windowsHide: true as const } : {}) };
 }
@@ -253,12 +247,9 @@ export class BrowserSession implements BrowserAutomation {
 
   /** Profile folder name under browser/profiles: "agent", or a background display's own profile. */
   readonly #profileName: string;
-  /** Added to a visible browser's arguments (a background display passes its window size). */
-  readonly #windowArgs: string[];
 
-  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }; profileName?: string; windowArgs?: string[] }) {
+  constructor(options: { osseoDir: string; executable?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }; profileName?: string }) {
     this.#launch = options.launch;
-    this.#windowArgs = options.windowArgs ?? [];
     this.#profileName = options.profileName ?? "agent";
     this.#platform = options.platform ?? process.platform;
     this.#osseoDir = options.osseoDir;
@@ -278,7 +269,7 @@ export class BrowserSession implements BrowserAutomation {
     const chromeArgs = [
       "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
       "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking",
-      ...(headless ? ["--headless=new", "--disable-gpu"] : [CHROME_NO_UPDATE_BUBBLE, ...this.#windowArgs]), "about:blank"
+      ...(headless ? ["--headless=new", "--disable-gpu"] : []), "about:blank"
     ];
     if (this.#launch !== undefined && !headless) return await this.#connectLaunched(profile, chromeArgs);
     const child = spawn(this.#executable, chromeArgs, chromeSpawnOptions(headless, this.#env));
@@ -559,27 +550,21 @@ export class BrowserSession implements BrowserAutomation {
 
   async click(input: { ref: string }): Promise<BrowserActionResult> {
     if (this.#connection === undefined || this.#sessionId === undefined) return { ok: false, reason: "browser_not_open" };
-    const point = await this.#evaluate<{ x: number; y: number } | { error: string; cover?: string }>(`(() => {
+    const point = await this.#evaluate<{ x: number; y: number } | { error: string }>(`(() => {
       const el = (${RESOLVE})(${JSON.stringify(input.ref)}); if (!el) return { error: 'stale_ref' };
       if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return { error: 'element_disabled' };
       el.scrollIntoView({ block: 'center', inline: 'center' });
       const doc = el.ownerDocument; const view = doc.defaultView;
       const r = el.getBoundingClientRect(); const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
       const hit = doc.elementFromPoint(cx, cy);
-      if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
-        const word = (value) => /^[a-z][a-z0-9-]{0,30}$/.test(value || '') ? value : '';
-        const box = hit && hit.closest('dialog, [role="dialog"], [role="alertdialog"]');
-        const top = box || hit;
-        const role = top ? word(top.getAttribute('role')) : '';
-        return { error: 'element_obscured', cover: top ? word(top.tagName.toLowerCase()) + (role ? ' role=' + role : '') : '' };
-      }
+      if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) return { error: 'element_obscured' };
       // Mouse events go to the top page: add the iframe's offset when the element lives in one.
       const frame = view && view.frameElement ? view.frameElement : null;
       if (!frame) return { x: cx, y: cy };
       const fr = frame.getBoundingClientRect();
       return { x: fr.left + frame.clientLeft + cx, y: fr.top + frame.clientTop + cy };
     })()`);
-    if (point === undefined || "error" in point) return { ok: false, reason: point === undefined ? "click_failed" : point.error, ...(point !== undefined && "cover" in point && point.cover ? { cover: point.cover } : {}) };
+    if (point === undefined || "error" in point) return { ok: false, reason: point === undefined ? "click_failed" : point.error };
     await this.#raise();
     const before = await this.#pageStateIfKnown();
     const beforeFingerprint = await this.#fingerprintIfKnown();
@@ -752,11 +737,11 @@ const SESSIONS = new Map<string, BrowserSession>();
  * One agent browser per home and profile. A background display passes its own profile name, so its Chrome runs
  * there and never joins (or opens a tab in) a Chrome on the person's screen or another agent's display.
  */
-export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }, profileName = "agent", windowArgs?: string[]): BrowserSession {
+export function getBrowserSession(osseoDir: string, env?: NodeJS.ProcessEnv, launch?: (executable: string, args: string[]) => { ok: true; pid: number } | { ok: false; reason: string }, profileName = "agent"): BrowserSession {
   const key = `${osseoDir}\0${profileName}`;
   let session = SESSIONS.get(key);
   if (session === undefined) {
-    session = new BrowserSession({ osseoDir, profileName, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }), ...(windowArgs === undefined ? {} : { windowArgs }) });
+    session = new BrowserSession({ osseoDir, profileName, ...(env === undefined ? {} : { env }), ...(launch === undefined ? {} : { launch }) });
     SESSIONS.set(key, session);
   }
   return session;

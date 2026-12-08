@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { redactSensitiveText, type AuditLogEntry } from "@osseo/core";
 import { parseFlags } from "./flags.js";
-import { configuredLogFile } from "./log-file.js";
 
 /*
  * Session replay: one self-contained HTML page per session, built only from the
@@ -64,14 +63,12 @@ export function replayDir(osseoDir: string): string { return path.join(osseoDir,
 
 async function readAudit(osseoDir: string): Promise<AuditLogEntry[]> {
   const dir = path.join(osseoDir, "logs");
-  // The failure log beside it holds copies of failed calls: reading it too would show them twice.
-  const names = await readdir(dir).then((found) => found.filter((n) => n.endsWith(".jsonl") && !/^failures(\.\d+)?\.jsonl$/.test(n)), () => [] as string[]);
-  const files = new Set(names.map((name) => path.join(dir, name)));
-  files.add(await configuredLogFile(osseoDir));
+  let names: string[];
+  try { names = (await readdir(dir)).filter((n) => n.endsWith(".jsonl")); } catch { return []; }
   const entries: AuditLogEntry[] = [];
-  for (const file of files) {
+  for (const name of names) {
     let raw: string;
-    try { raw = await readFile(file, "utf8"); } catch { continue; }
+    try { raw = await readFile(path.join(dir, name), "utf8"); } catch { continue; }
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       try {

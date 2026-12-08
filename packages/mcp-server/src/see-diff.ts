@@ -1,7 +1,7 @@
 import { evaluateSafety } from "@osseo/core";
 import type { OsseoMcpContext } from "./context.js";
 import { safetyContext } from "./context.js";
-import { flattenTree, toScreenTree, formatLine, matchesFilter, resolveWindow } from "./tools/see.js";
+import { flattenTree, formatLine, matchesFilter, resolveWindow } from "./tools/see.js";
 import { setOutline, type SeenView } from "./view-registry.js";
 
 /**
@@ -185,8 +185,7 @@ export async function observeStructure(
     if (tree === "timeout") return unavailable("timeout");
     if (tree === undefined || tree.supported !== true) return unavailable("unsupported");
     if (tree.root === undefined) return unavailable("empty");
-    // The same window's controls as `see` listed (for GTK 4, only that window's frame); positions do not matter here.
-    const all = flattenTree(toScreenTree(tree.root, window, undefined), window.bounds).filter((element) => matchesFilter(element, view.filter));
+    const all = flattenTree(tree.root, window.bounds).filter((element) => matchesFilter(element, view.filter));
     const lines = all.slice(0, view.max ?? 60).map((element, index) => formatLine(index + 1, element));
     if (lines.length === 0) return unavailable("empty");
 

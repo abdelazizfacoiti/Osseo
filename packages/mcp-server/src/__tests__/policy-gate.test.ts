@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { getDefaultPolicy, invalidatePolicyCache, setManagedPolicyFileForTests, toolSuccess, type AuditLogEntry, type RiskLevel, type ToolExecutionMetadata } from "@osseo/core";
+import { getDefaultPolicy, invalidatePolicyCache, toolSuccess, type AuditLogEntry, type RiskLevel, type ToolExecutionMetadata } from "@osseo/core";
 import type { BrowserAutomation, BrowserElementInfo } from "@osseo/os-linux";
 import type { OsseoMcpContext } from "../context.js";
 import { runTool, type OsseoToolDefinition, type ToolPreviewEffect } from "../tool-runner.js";
@@ -100,24 +100,6 @@ describe("policy.toml in the tool runner", () => {
     expect(result.error?.code).toBe("confirmation_required");
     expect(free.ran.count).toBe(0);
     expect(logs.at(-1)).toMatchObject({ policySource: "policy_rule:3", policyNote: "always check" });
-  });
-
-  it("an administrator's ask is not covered by a plan approval; the person's own ask still is", async () => {
-    const home = await tempHome();
-    const admin = path.join(home, "admin.toml");
-    const planned = (): OsseoMcpContext => ({ ...makeContext(home, []), planApproval: { planFingerprint: "plan", maxRisk: "medium" as const } });
-    const send = () => fake("test.send", "communication_send", { summary: "Send a message", riskLevel: "medium" });
-    await setPolicy(home, rule("send", "ask"));
-    expect((await runTool(send().tool, {}, planned())).ok).toBe(true);
-    setManagedPolicyFileForTests(admin);
-    try {
-      await writeFile(admin, rule("send", "ask"));
-      const held = send();
-      expect((await runTool(held.tool, {}, planned())).error?.code).toBe("confirmation_required");
-      expect(held.ran.count).toBe(0);
-    } finally {
-      setManagedPolicyFileForTests(undefined);
-    }
   });
 
   it("allow removes approval only for the action it names", async () => {

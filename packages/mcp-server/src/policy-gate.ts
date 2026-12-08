@@ -34,8 +34,6 @@ export interface PolicyGateResult {
   note?: string;
   /** A file rule removed the approval this call would otherwise need. */
   allowedByRule: boolean;
-  /** The administrator asks for this each time: no plan approval may stand in for it. */
-  askEachTime?: true;
   /** What the approval would be about; stored on the confirmation for "Always allow here". */
   policyTarget?: ConfirmationPolicyTarget;
 }
@@ -136,7 +134,7 @@ export async function applyFilePolicy(
   if (outcome.source !== "policy_rule" || outcome.decision === undefined) return { effect, source, allowedByRule: false, policyTarget };
 
   const note = outcome.note === undefined ? undefined : summarizeForLog(outcome.note);
-  const where = `${outcome.managed === true ? "the administrator's policy" : "policy.toml"} line ${outcome.line ?? "?"}${note === undefined ? "" : ` (${note})`}`;
+  const where = `policy.toml line ${outcome.line ?? "?"}${note === undefined ? "" : ` (${note})`}`;
   if (outcome.decision === "never") {
     return {
       effect: { ...effect, blocked: true, blockedCode: "policy_never", reasons: [`Refused by ${where}.`, ...(effect.reasons ?? [])] },
@@ -152,7 +150,6 @@ export async function applyFilePolicy(
       source,
       ...(note === undefined ? {} : { note }),
       allowedByRule: false,
-      ...(outcome.managed === true ? { askEachTime: true as const } : {}),
       policyTarget
     };
   }

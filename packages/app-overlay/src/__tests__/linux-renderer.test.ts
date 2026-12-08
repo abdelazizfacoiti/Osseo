@@ -34,7 +34,6 @@ function fakeSpawnProcess(behavior: FakeRendererBehavior = {}): ChildProcessWith
   child.killed = false;
   child.kill = () => { child.killed = true; queueMicrotask(() => (child as unknown as EventEmitter).emit("exit", 0, null)); return true; };
   let buffer = "";
-  let helloEpoch = 1;
   child.stdin.on("data", (chunk: Buffer | string) => {
     buffer += chunk.toString();
     let newline = buffer.indexOf("\n");
@@ -42,8 +41,7 @@ function fakeSpawnProcess(behavior: FakeRendererBehavior = {}): ChildProcessWith
       const line = buffer.slice(0, newline);
       buffer = buffer.slice(newline + 1);
       const request = JSON.parse(line) as { id: string; command: string; payload?: { rendererEpoch?: number } };
-      const epoch = request.payload?.rendererEpoch ?? helloEpoch;
-      if (request.command === "hello") helloEpoch = epoch;
+      const epoch = request.payload?.rendererEpoch ?? 1;
       if (request.command === "hello" && behavior.noHandshake === true) { newline = buffer.indexOf("\n"); continue; }
       if (request.command !== "hello" && behavior.noRenderAck === true) { newline = buffer.indexOf("\n"); continue; }
       if (request.command === "show" && behavior.rejectShow === true) {
@@ -149,23 +147,6 @@ describe("GTK renderer controller", () => {
     } finally {
       await renderer.close();
     }
-  });
-
-  it("starts again after the restart window, so a long-lived host gets its cards back", async () => {
-    let spawns = 0;
-    const renderer = new LinuxOverlayRenderer({
-      mode: "gtk3-x11", probe: () => supported, maxRestarts: 0, restartWindowMs: 50,
-      spawnProcess: () => { spawns += 1; return fakeSpawnProcess({ crashAfterShow: spawns === 1 }); },
-      environment: { XDG_SESSION_TYPE: "x11", DISPLAY: ":99" }
-    });
-    const record = { overlayId: "overlay-again", type: "pointer" as const, payload: { type: "pointer" as const, sensitivity: "public" as const } };
-    try {
-      expect((await renderer.show(record)).ok).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(await renderer.show(record)).toMatchObject({ ok: true });
-      expect(spawns).toBe(2);
-      expect((await renderer.diagnostics()).childState).toBe("running");
-    } finally { await renderer.close(); }
   });
 
   it("keeps a renderer alive when event polling overlaps an in-flight update", async () => {
