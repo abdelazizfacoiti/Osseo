@@ -83,6 +83,7 @@ Installs from before the rename keep using `~/.agenthost` and `~/.config/agentho
 
 ```bash
 osseo doctor          # what is installed, running and missing
+osseo panel           # control panel in your browser: agents, approvals, settings, rules
 osseo overlay status  # whether the side panel and cards are showing
 osseo failures        # recent unexpected failures, grouped
 osseo agent status    # stopped, paused or in a takeover?

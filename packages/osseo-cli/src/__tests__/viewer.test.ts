@@ -14,6 +14,7 @@ function stub(alive = true) {
   const deps: ViewerDeps = {
     spawnProcess: vi.fn((command: string, args: string[]) => { calls.push({ command, args }); return { pid: next++, unref: () => undefined }; }),
     processAlive: () => alive,
+    displayLive: () => true,
     scriptPath: "/x/viewer.py", node: "/usr/bin/node", entry: "/x/index.js", env: {}
   };
   return { deps, calls };
@@ -137,6 +138,7 @@ describe("osseo viewer", () => {
         return { pid: 4100 + envs.length, unref: () => undefined };
       }),
       processAlive: () => true,
+      displayLive: () => true,
       scriptPath: "/x/viewer.py", node: "/usr/bin/node", entry: "/x/index.js",
       env: { DISPLAY: ":41", OSSEO_HOME: "/some/other/home" }
     };

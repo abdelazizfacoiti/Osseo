@@ -11,8 +11,7 @@ import {
   renderRule,
   removeRuleText,
   type NewPolicyRule,
-  type PolicyAction
-} from "@osseo/core";
+  type PolicyAction, type PolicyRule } from "@osseo/core";
 import { readFile } from "node:fs/promises";
 import type { parseFlags } from "./flags.js";
 
@@ -36,18 +35,27 @@ function ruleLine(rule: { line: number; decision: string; action: string; app?: 
 
 async function list(agentHome: string, json: boolean): Promise<PolicyOutput> {
   const loaded = await loadPolicy(agentHome);
+  const view = (rule: PolicyRule): Record<string, unknown> => ({ line: rule.line, decision: rule.decision, action: rule.action, app: rule.app, site: rule.site, note: rule.note });
+  const managed = loaded.managed;
+  const managedData = managed === undefined ? {} : { managed: { path: managed.path, rules: managed.rules.map(view), ...(managed.error === undefined ? {} : { error: managed.error }) } };
+  const managedText = managed === undefined ? [] : [
+    `Administrator's rules (${managed.path}), which yours cannot loosen:`,
+    ...(managed.error === undefined ? [] : [`  ERROR: ${managed.error.message}. Until it is fixed the last good rules apply, or everything is refused.`]),
+    ...managed.rules.map((rule) => ruleLine(rule)),
+    ""
+  ];
   if (!loaded.exists) {
     const note = `There is no policy.toml at ${loaded.path}. The built-in rules apply: ask before send, upload, delete and pay.`;
-    return { ok: true, command: "policy list", data: json ? { exists: false, path: loaded.path, rules: [], note } : note };
+    return { ok: true, command: "policy list", data: json ? { exists: false, path: loaded.path, rules: [], note, ...managedData } : [...managedText, note].join("\n") };
   }
   if (loaded.error !== undefined) {
     const note = `${loaded.error.message}\nThe file cannot be read, so the last good rules stay in use (the built-in asks if there were none). Fix line ${loaded.error.line} and run this again.`;
-    return { ok: false, command: "policy list", error: note, ...(json ? { data: { exists: true, path: loaded.path, error: loaded.error } } : {}) };
+    return { ok: false, command: "policy list", error: note, ...(json ? { data: { exists: true, path: loaded.path, error: loaded.error, ...managedData } } : {}) };
   }
-  const rules = loaded.rules.map((rule) => ({ line: rule.line, decision: rule.decision, action: rule.action, app: rule.app, site: rule.site, note: rule.note }));
-  if (json) return { ok: true, command: "policy list", data: { exists: true, path: loaded.path, rules } };
-  const text = rules.length === 0 ? `${loaded.path} has no rules.` : [loaded.path, ...loaded.rules.map((rule) => ruleLine(rule))].join("\n");
-  return { ok: true, command: "policy list", data: text };
+  const own = loaded.rules.filter((rule) => rule.managed !== true);
+  if (json) return { ok: true, command: "policy list", data: { exists: true, path: loaded.path, rules: own.map(view), ...managedData } };
+  const text = own.length === 0 ? [`${loaded.path} has no rules.`] : [loaded.path, ...own.map((rule) => ruleLine(rule))];
+  return { ok: true, command: "policy list", data: [...managedText, ...text].join("\n") };
 }
 
 function buildRule(args: Flags): NewPolicyRule | string {

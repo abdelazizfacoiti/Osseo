@@ -97,7 +97,7 @@ const SHELL_RULES: ShellRule[] = [
   },
   {
     id: "shell.osseo_control_bypass",
-    pattern: /\b(?:osseo(?:-cli)?|osseo-mcp)\b[\s\S]*\b(?:task\s+(?:approve|stop)|policy\s+(?:add|remove)|confirm|deny|pause|resume|stop|takeover|overlay\s+hide|integrations[\s\S]*--apply)\b/i,
+    pattern: /\b(?:osseo(?:-cli)?|osseo-mcp)\b[\s\S]*\b(?:task\s+(?:approve|stop)|policy\s+(?:add|remove)|confirm|deny|pause|resume|stop|takeover|overlay\s+hide|panel|integrations[\s\S]*--apply)\b/i,
     riskLevel: "blocked",
     reason: "Osseo operator control commands cannot be run by the agent."
   },

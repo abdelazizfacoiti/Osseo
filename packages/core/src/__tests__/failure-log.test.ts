@@ -14,7 +14,7 @@ describe("development failure log", () => {
   });
 
   it("skips results that are the safety model working", () => {
-    for (const code of ["confirmation_required", "pause_requested", "emergency_stop_requested", "human_takeover_active", "user_active"]) expect(isDevFailure(code)).toBe(false);
+    for (const code of ["confirmation_required", "pause_requested", "emergency_stop_requested", "human_takeover_active", "user_active", "wait_timeout"]) expect(isDevFailure(code)).toBe(false);
     expect(isDevFailure(undefined)).toBe(false);
     expect(isDevFailure("label_not_found")).toBe(true);
   });

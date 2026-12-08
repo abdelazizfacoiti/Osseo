@@ -40,6 +40,17 @@ describe("escapeHtml", () => {
 });
 
 describe("buildReplay", () => {
+  it("does not count the failure log's copy of a failure, and follows a moved log", async () => {
+    await fixture();
+    await writeFile(path.join(home, "logs", "failures.jsonl"), entry("session_aaaa1111-x", 5, { tool: "shell.run", ok: false, errorCode: "tool_failed" }) + "\n");
+    expect((await buildReplay(home, { sessionId: "session_aaaa1111-x" }))!.items).toHaveLength(5);
+    const moved = path.join(home, "company", "records.jsonl");
+    await mkdir(path.dirname(moved));
+    await writeFile(moved, entry("session_cccc3333-z", 50) + "\n");
+    await writeFile(path.join(home, "config.json"), JSON.stringify({ schemaVersion: 1, logFile: moved }));
+    expect((await buildReplay(home, { sessionId: "session_cccc3333-z" }))!.items).toHaveLength(1);
+  });
+
   it("groups one session, orders by time, maps outcomes and counts approvals", async () => {
     await fixture();
     const r = (await buildReplay(home, { sessionId: "session_aaaa1111-x" }))!;
@@ -81,8 +92,9 @@ describe("storage", () => {
   it("writes 0600 in a 0700 directory with no temp file left", async () => {
     await fixture();
     const file = await writeReplay(home, (await buildReplay(home))!);
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
-    expect((await stat(replayDir(home))).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX modes; the user profile ACL protects these there.
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(replayDir(home))).mode & 0o777).toBe(0o700);
     expect((await readdir(replayDir(home))).filter((n) => n.includes(".tmp"))).toEqual([]);
   });
   it("refuses bad ids", async () => {

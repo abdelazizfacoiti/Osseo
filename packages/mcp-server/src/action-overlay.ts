@@ -172,7 +172,6 @@ export class ToolActionOverlay {
   #framePhase: ToolActionPhase | undefined;
   #framePromise: Promise<void> | undefined;
   #frameGeneration = 0;
-  #ringVisible = false;
   /** Until when a ring may be on screen; a window capture clears surfaces only while this is in the future. */
   #ringUntil = 0;
   #frameKeepAlive: ReturnType<typeof setInterval> | undefined;
@@ -439,7 +438,6 @@ export class ToolActionOverlay {
     const phase = this.#currentPhase();
     const current = this.#currentAction();
     const badge = BADGES[phase];
-    const tool = current?.tool ?? this.#last?.tool ?? "action";
     const risk = current?.riskLevel ?? this.#last?.riskLevel ?? "medium";
     const step = current?.step ?? this.#last?.step;
     const stepLabel = step === undefined ? undefined : `Step ${Math.min(step.total, step.index + 1)}/${step.total}`;
@@ -447,7 +445,7 @@ export class ToolActionOverlay {
       ? (this.#last?.elapsedMs ?? 0)
       : Math.max(...[...this.#active.values()].map((action) => Math.max(0, this.#now() - action.startedAt)));
     const components: OverlayWidgetComponent[] = [
-      { type: "status_badge", status: badge.status, text: this.#compact ? `${badge.text} · ${riskLabel(risk)}` : badge.text },
+      { type: "status_badge", status: badge.status, text: this.#compact && risk === "high" ? `${badge.text} · ${riskLabel(risk)}` : badge.text },
       { type: "text", text: this.#detailText(phase, current) }
     ];
     if (phase === "waiting_approval") components.push({ type: "warning", text: "Approval required. Press Approve on the approval card, or run: osseo confirmations" });
@@ -457,8 +455,10 @@ export class ToolActionOverlay {
     if (this.#active.size > 1) components.push({ type: "key_value", key: "Actions", value: `${this.#active.size} running` });
     if (stepLabel !== undefined && !this.#compact) components.push({ type: "key_value", key: "Step", value: stepLabel.replace("Step ", "") });
     if (!this.#compact) {
-      components.push({ type: "key_value", key: "Risk", value: riskLabel(risk) });
-      components.push({ type: "key_value", key: "Elapsed", value: elapsedLabel(elapsed) });
+      // Routine risk levels are noise for the person; only a high-risk action says so.
+      if (risk === "high") components.push({ type: "key_value", key: "Risk", value: riskLabel(risk) });
+      // A quick action's "0:00" says nothing; the time shows once an action takes a while.
+      if (elapsed >= 1_000) components.push({ type: "key_value", key: "Elapsed", value: elapsedLabel(elapsed) });
     }
     for (const [label, event] of this.#buttons(phase)) components.push({ type: "button", label, event });
     const title = phase === "waiting_approval"
@@ -471,7 +471,8 @@ export class ToolActionOverlay {
             ? `Osseo · ${this.#active.size} actions running`
             : stepLabel !== undefined
               ? `Osseo · ${stepLabel}`
-              : `Osseo · ${tool}`;
+              // The detail line already names the action in words; the internal tool name means nothing to the person.
+              : "Osseo";
     return {
       widgetId: this.#widgetId,
       title,
@@ -613,20 +614,18 @@ export class ToolActionOverlay {
         sensitivity: "public",
         ttlMs: ttl
       });
-      if (generation === this.#ringGeneration) {
-        this.#ringVisible = result.ok;
-      } else if (result.ok) {
+      // Hidden or replaced while it was being drawn: take it down again.
+      if (generation !== this.#ringGeneration && result.ok) {
         try { await this.#manager.dismiss(this.#ringOverlayId()); } catch { /* Best effort. */ }
       }
     } catch {
-      if (generation === this.#ringGeneration) this.#ringVisible = false;
+      /* The ring is best effort. */
     }
   }
 
   async #hideRing(): Promise<void> {
     this.#ringUntil = 0;
     this.#ringGeneration++;
-    this.#ringVisible = false;
     try {
       await this.#manager.dismiss(this.#ringOverlayId());
     } catch {

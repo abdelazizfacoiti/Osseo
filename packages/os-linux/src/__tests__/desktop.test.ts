@@ -23,6 +23,22 @@ describe("Linux desktop helpers", () => {
     expect(xdotoolHotkeyArguments(["CTRL+SHIFT", "P"])).toEqual(["key", "CTRL+SHIFT+P"]);
   });
 
+  it("does not report a hotkey as sent when xdotool does not know the key name", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "osseo-desktop-key-"));
+    await writeFile(path.join(dir, "xdotool"), `#!/bin/sh
+case "$1" in
+  getactivewindow) echo 1 ;;
+  getwindowname) echo Notes ;;
+  getwindowclassname) echo Notes ;;
+  getwindowpid) echo 1 ;;
+  key) echo "(symbol) No such key name 'Tabb'. Ignoring it." >&2 ;;
+esac
+`, { mode: 0o755 });
+    await expect(
+      sendLinuxHotkey({ keys: ["Tabb"], activeWindow: { windowId: "1" } }, { env: { PATH: `${dir}:/usr/bin:/bin`, DISPLAY: ":0", XDG_SESSION_TYPE: "x11" } })
+    ).resolves.toMatchObject({ supported: false, sent: false, reason: expect.stringContaining("not known") });
+  });
+
   it("returns unsupported when no display session is available", async () => {
     await expect(getLinuxActiveWindow({ env: { PATH: "" } })).resolves.toMatchObject({
       supported: false,

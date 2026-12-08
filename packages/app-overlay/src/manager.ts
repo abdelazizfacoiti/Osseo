@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defaultOsseoHome, redactOverlayText, validateOverlayAnimation, validateOverlayInteractionPolicy, validateOverlayStyleTokens, validateOverlayTargetBinding, validateOverlayWidget, type OverlayCapabilityReport, type OverlayPrimitive, type OverlaySensitivity, type OverlayStateSnapshot, type OverlayStateSummary, type OverlayTargetBinding, type OverlayTargetSummary, type OverlayWidget, type OverlayWidgetEvent } from "@osseo/core";
-import type { OverlayOperationResult, OverlayRenderRecord, OverlayRenderer, OverlayRendererDiagnostics, OverlayRendererRestartResult } from "./renderer.js";
+import type { OverlayOperationResult, OverlayRenderer, OverlayRendererDiagnostics, OverlayRendererRestartResult } from "./renderer.js";
 
 export interface OverlayTargetResolution { ok: boolean; summary?: OverlayTargetSummary; reason?: string; }
 export type OverlayTargetResolver = (binding: OverlayTargetBinding, sessionId: string) => Promise<OverlayTargetResolution> | OverlayTargetResolution;

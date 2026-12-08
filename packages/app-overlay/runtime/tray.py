@@ -2,7 +2,7 @@
 """Osseo tray icon: a StatusNotifierItem (org.kde.StatusNotifierItem) on the session bus.
 
 Shows the agent's state (running, paused, stopped, waiting for approval) and offers
-Stop, Pause, Resume, Open viewer and Quit tray. GNOME needs the AppIndicator
+Stop, Pause, Resume, Open viewer, Open control panel and Quit tray. GNOME needs the AppIndicator
 extension to show it; KDE shows it natively. The menu is a Gtk.Menu popped up at the
 pointer (the DBusMenu protocol is not used).
 
@@ -68,6 +68,7 @@ ACTIONS = {
     "pause": ("Pause", ["agent", "pause"]),
     "resume": ("Resume", ["agent", "resume", "--pause"]),
     "viewer": ("Open viewer", ["viewer", "start"]),
+    "panel": ("Open control panel", ["panel"]),
 }
 
 
@@ -214,7 +215,7 @@ class Tray:
             if self.menu is not None:
                 self.menu.destroy()
             self.menu = Gtk.Menu()
-            for key in ("stop", "pause", "resume", "viewer"):
+            for key in ("stop", "pause", "resume", "viewer", "panel"):
                 item = Gtk.MenuItem(label=ACTIONS[key][0])
                 item.connect("activate", self.on_item, key)
                 self.menu.append(item)

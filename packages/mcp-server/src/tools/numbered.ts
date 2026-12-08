@@ -1,3 +1,4 @@
+import { personScreenRefusal } from "../person-screen.js";
 import { HANDOFF_KINDS, toolFailure, toolSuccess, type ToolResult } from "@osseo/core";
 import { z } from "zod";
 import type { OsseoMcpContext } from "../context.js";
@@ -6,7 +7,8 @@ import type { OsseoToolDefinition, AnyOsseoToolDefinition } from "../tool-runner
 import { recordNumbered } from "../journal.js";
 import { observeStructure } from "../see-diff.js";
 import { sameBounds } from "../screenshot-registry.js";
-import { lookupTarget, viewForWindow, type SeenView, type TargetLookup, type ViewTarget } from "../view-registry.js";
+import { viewScope } from "../view-scope.js";
+import { lookupTarget, recallView, viewForWindow, type SeenView, type TargetLookup, type ViewTarget } from "../view-registry.js";
 import { browserIsTarget, currentWindowBounds } from "./see.js";
 import { DESKTOP_BLOCKED_CODE, desktopBlocked } from "../desktop-block.js";
 
@@ -65,7 +67,7 @@ async function settle(tool: string, result: ToolResult, context: OsseoMcpContext
     done.data = { ...early, structure: "skipped" };
     return done;
   }
-  const view = basis.view ?? (basis.windowId === undefined ? undefined : viewForWindow(basis.windowId));
+  const view = basis.view ?? (basis.windowId === undefined ? undefined : viewForWindow(basis.windowId, Date.now(), viewScope(context)));
   const seen = await observeStructure(context, view, basis.windowId);
   const data = result.data !== null && typeof result.data === "object" && !Array.isArray(result.data) ? result.data as Record<string, unknown> : {};
   if (seen.structure === "used") {
@@ -74,7 +76,8 @@ async function settle(tool: string, result: ToolResult, context: OsseoMcpContext
     if (seen.changeCount > 0) done.observations = done.observations.map((line) => line.replace(/ No visible change in the window:.*$/s, ""));
   } else {
     done.data = { ...data, changes: [], changeCount: 0, structure: "unavailable", structureReason: seen.reason };
-    done.observations = [...done.observations, `The window's controls could not be compared (${seen.reason}); judged by pixels.`];
+    // No earlier see of this window is the normal case for keys and typing without a number: nothing to report.
+    if (seen.reason !== "no_view") done.observations = [...done.observations, `The window's controls could not be compared (${seen.reason}); judged by pixels.`];
   }
   return done;
 }
@@ -90,8 +93,24 @@ function auditCounts(tool: string) {
   };
 }
 
+/**
+ * A background display has no window manager, so a page opened while another app has the keyboard stayed behind it
+ * and the next see read that app. Give the agent's browser window the keyboard (best effort).
+ */
+async function raiseAgentBrowser(context: OsseoMcpContext, opened: ToolResult): Promise<void> {
+  try {
+    const title = (opened.data as { title?: unknown } | null)?.title;
+    const listed = await context.linux.listWindows({ includeTitles: true, limit: 100 });
+    const browsers = listed.windows.filter((window) => /chrome|chromium/i.test(window.appName ?? "") && (window.bounds?.width ?? 0) > 50);
+    const match = (typeof title === "string" && title !== "" ? browsers.find((window) => window.title?.startsWith(title)) : undefined) ?? browsers[0];
+    const active = (await context.linux.getActiveWindow().catch(() => undefined))?.activeWindow;
+    if (match?.windowId === undefined || active?.windowId === match.windowId) return;
+    await context.linux.focusWindow({ windowId: match.windowId });
+  } catch { /* The page is open either way; see names the window it reads. */ }
+}
+
 async function resolve(context: OsseoMcpContext, input: { view?: string | undefined; n: number }): Promise<TargetLookup> {
-  return lookupTarget(input, async (view) => view.windowKey === "browser" ? undefined : currentWindowBounds(context, view.windowKey));
+  return lookupTarget({ ...input, scope: viewScope(context) }, async (view) => view.windowKey === "browser" ? undefined : currentWindowBounds(context, view.windowKey));
 }
 
 function center(target: Extract<ViewTarget, { kind: "screen" }>): { x: number; y: number } {
@@ -122,9 +141,15 @@ async function activeWindowFor(context: OsseoMcpContext): Promise<{ windowId?: s
  */
 async function toScreenPoint(context: OsseoMcpContext, windowId: string | undefined, x: number, y: number, space: "picture" | "screen" | undefined): Promise<{ ok: true; x: number; y: number; note?: string } | { ok: false; message: string }> {
   if (space === "screen" || windowId === undefined) return { ok: true, x, y };
-  const view = viewForWindow(windowId);
+  const view = viewForWindow(windowId, Date.now(), viewScope(context));
   const picture = view?.picture;
-  if (view === undefined || picture === undefined) return { ok: true, x, y };
+  if (view === undefined || picture === undefined) {
+    // The newest picture shows another window (focus changed since see): its pixels must not become screen pixels.
+    if (recallView(undefined, Date.now(), viewScope(context))?.picture !== undefined) {
+      return { ok: false, message: "Another window is active than the one in the last picture, so a position read from it would land elsewhere. Focus that window or call see again (or pass space: \"screen\" for screen pixels)." };
+    }
+    return { ok: true, x, y };
+  }
   const now = await currentWindowBounds(context, windowId);
   if (view.windowBounds === undefined || now === undefined || !sameBounds(view.windowBounds, now)) {
     return { ok: false, message: "The window moved or resized since the last picture, so a position read from it would land elsewhere. Call see again (or pass space: \"screen\" for screen pixels)." };
@@ -239,11 +264,13 @@ const dragInput = z.object({
 
 const openInput = z.object({
   app: z.string().trim().min(1).max(200).optional(),
+  file: z.string().trim().min(1).max(4096).optional(),
   url: z.string().trim().min(1).max(4000).optional(),
   in: z.enum(["agent-browser", "my-browser"]).optional(),
   ...exec
 }).strict().superRefine((input, ctx) => {
   if ((input.app === undefined) === (input.url === undefined)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pass app or url, not both." });
+  if (input.file !== undefined && input.app === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "file goes with app (the app that opens it)." });
   if (input.in !== undefined && input.url === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "in only applies to url." });
 });
 
@@ -266,12 +293,12 @@ const stepsInput = z.object({
   returnScreenshot: z.enum(["none", "region", "window"]).optional(),
   ...exec
 }).strict();
-const statusInput = z.object({ ...exec }).strict();
+const statusInput = z.object({ placement: z.enum(["foreground", "background"]).optional(), ...exec }).strict();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Whether text shows up as a window title or as a named element in the active window. */
-async function textPresent(context: OsseoMcpContext, text: string): Promise<boolean> {
+async function textPresent(context: OsseoMcpContext, text: string): Promise<boolean | { halted: ToolResult<unknown> }> {
   const needle = text.toLowerCase();
   const listed = await context.linux.listWindows({ limit: 100, includeTitles: true }).catch(() => undefined);
   if (listed?.windows.some((window) => (window.title ?? "").toLowerCase().includes(needle)) === true) return true;
@@ -281,6 +308,8 @@ async function textPresent(context: OsseoMcpContext, text: string): Promise<bool
   if (found?.supported === true && found.candidates.length > 0) return true;
   // Some controls do not expose their text to accessibility (a GTK 4 search box, a canvas): read the screen too.
   const read = await callGoverned(context, "vision.find_text_on_screen", { query: text }).catch(() => undefined);
+  const code = read?.error?.code;
+  if (code === "pause_requested" || code === "emergency_stop_requested" || code === "human_takeover_active") return { halted: read! };
   const matches = (read?.data as { matches?: unknown[] } | undefined)?.matches;
   return read?.ok === true && Array.isArray(matches) && matches.length > 0;
 }
@@ -316,6 +345,11 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
       if (target.kind === "dom") {
         if (input.double === true || input.button === "right" || input.button === "middle") return fail("click", "unsupported_for_browser", "Browser elements take a plain click only.");
         return settle("click", await callGoverned(context, "browser.click", { ref: target.ref, ...named, ...pass }), context, { view: found.view });
+      }
+      if (target.positionUnknown === true && target.elementId !== undefined) {
+        // The app gives no position for its controls (GTK 4.14): press the control through accessibility instead.
+        if (input.double === true || wantsRight) return fail("click", "position_unknown", "This app does not say where its controls are, so only a plain click works by number. Use x,y on the see picture for a double or right click.");
+        return settle("click", await callGoverned(context, "ui.activate", { elementId: target.elementId, ...(target.pid === undefined ? {} : { pid: target.pid }), ...pass }), context, { view: found.view });
       }
       const point = center(target);
       const window = { windowId: target.windowId };
@@ -364,6 +398,12 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
           return settle("type", await callGoverned(context, "browser.type", { ref: target.ref, text: input.text, clear: input.clear !== false, ...(input.submit === true ? { submit: true } : {}), ...pass }), context, { view: found.view });
         }
         return settle("type", await callGoverned(context, "browser.fill", { fields: [{ ref: target.ref, text: input.text }], ...pass }), context, { view: found.view });
+      }
+      if (target.positionUnknown === true && target.elementId !== undefined) {
+        // No position from the app (GTK 4.14): set the text through accessibility; Return goes to the window.
+        if (input.clear === false) return fail("type", "position_unknown", "This app does not say where its controls are: typing by number replaces the text. Click the field by number, then type without n to append.");
+        const set = await callGoverned(context, "ui.set_text", { elementId: target.elementId, ...(target.pid === undefined ? {} : { pid: target.pid }), value: input.text, ...pass });
+        return pressReturn(set, { target: { windowId: target.windowId } }, { view: found.view });
       }
       const point = center(target);
       const window = { target: { windowId: target.windowId } };
@@ -451,15 +491,17 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
     description: "Opens an app by name, or a url. A url opens in the agent's own browser by default (see then gives exact element refs); in: \"my-browser\" opens it in the person's default browser.",
     riskLevel: "medium",
     schema: openInput,
-    properties: { app: { type: "string" }, url: { type: "string" }, in: { type: "string", enum: ["agent-browser", "my-browser"] } },
+    properties: { app: { type: "string" }, file: { type: "string", description: "With app: absolute path of a file for the app to open (a document for an editor)." }, url: { type: "string" }, in: { type: "string", enum: ["agent-browser", "my-browser"] } },
     summary: "Open an app or page",
     async handler(input, context) {
       const pass = passArgs(input);
-      if (input.app !== undefined) return finish("open", await callGoverned(context, "app.open", { appName: input.app, ...pass }), false);
+      if (input.app !== undefined) return finish("open", await callGoverned(context, "app.open", { appName: input.app, ...(input.file === undefined ? {} : { file: input.file }), ...pass }), false);
       if (input.in === "my-browser") return finish("open", await callGoverned(context, "app.open_url", { url: input.url, ...pass }), false);
       // With no display the agent's browser can only run headless.
       const headless = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-      return finish("open", await callGoverned(context, "browser.open", { url: input.url, ...(headless ? { headless: true } : {}), ...pass }), false);
+      const opened = await callGoverned(context, "browser.open", { url: input.url, ...(headless ? { headless: true } : {}), ...pass });
+      if (opened.ok && opened.preview !== true && context.placementInfo?.().placement === "background") await raiseAgentBrowser(context, opened);
+      return finish("open", opened, false);
     }
   });
 
@@ -471,8 +513,21 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
     properties: { focus: { type: "string", description: "Window id to bring to the front." } },
     summary: "List or focus windows",
     async handler(input, context) {
-      if (input.focus !== undefined) return finish("windows", await callGoverned(context, "window.focus", { windowId: input.focus, ...passArgs(input) }), true);
-      return finish("windows", await callGoverned(context, "window.list", { includeTitles: true, limit: 100 }), false);
+      if (input.focus !== undefined) {
+        const focused = await callGoverned(context, "window.focus", { windowId: input.focus, ...passArgs(input) });
+        if (!focused.ok) { const refusal = await personScreenRefusal(context, "windows", input.focus); if (refusal !== undefined) return refusal; }
+        return finish("windows", focused, true);
+      }
+      const listed = finish("windows", await callGoverned(context, "window.list", { includeTitles: true, limit: 100 }), false);
+      if (!listed.ok || context.placementInfo?.().placement !== "background" || context.personScreenWindows === undefined) return listed;
+      // In background the list is this session's display; the person's own windows are named so the agent knows they exist.
+      const theirs = (await context.personScreenWindows().catch(() => [])).filter((window) => !/^Osseo (background desktop|agents|viewer)\b/.test(window.title ?? ""));
+      if (theirs.length === 0) return listed;
+      return {
+        ...listed,
+        data: { ...(listed.data as object), onPersonScreen: theirs.slice(0, 30).map((window) => ({ title: (window.title ?? "").slice(0, 120), ...(window.appName === undefined ? {} : { app: window.appName }) })) },
+        observations: [...listed.observations, `${theirs.length} window${theirs.length === 1 ? " is" : "s are"} on the person's screen (onPersonScreen), out of reach from this background session. Open the app or site here, or ask the person before calling status { placement: "foreground" }.`]
+      };
     }
   });
 
@@ -490,13 +545,23 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
         return finish("wait", await callGoverned(context, "browser.wait_for", { text: input.text, timeoutMs }), false);
       }
       if (input.window !== undefined) {
-        return finish("wait", await callGoverned(context, "computer.wait_for", { windowAppears: { title: input.window }, timeoutMs }), false);
+        // Part of a title, any case: "Agent Form 1" matches "Agent Form 1 — Mozilla Firefox".
+        const waited = await callGoverned(context, "computer.wait_for", { titleMatches: input.window, timeoutMs });
+        if (waited.ok && (waited.data as { matched?: boolean } | undefined)?.matched === false) {
+          return toolFailure({ tool: "wait", riskLevel: "low", error: { code: "wait_timeout", message: `No window title containing "${input.window.slice(0, 80)}" appeared before the timeout.` }, observations: ["Call windows to see the titles that are open."] });
+        }
+        return finish("wait", waited, false);
       }
       const subject = input.text ?? input.gone!;
       const wantPresent = input.text !== undefined;
       const started = Date.now();
       for (;;) {
         const present = await textPresent(context, subject);
+        if (typeof present === "object") {
+          // Paused or stopped while waiting: say so now instead of running on to a timeout.
+          const halted = present.halted;
+          return toolFailure({ tool: "wait", riskLevel: "low", error: { code: halted.error!.code, message: halted.error!.message }, observations: ["The wait ended because the person paused or stopped the agent."] });
+        }
         if (present === wantPresent) {
           return toolSuccess({ tool: "wait", riskLevel: "low", data: { matched: true, elapsedMs: Date.now() - started }, observations: [`Condition met after ${Date.now() - started} ms.`] });
         }
@@ -540,13 +605,23 @@ export function createNumberedTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
 
   const status = define({
     name: "status",
-    description: "Reports whether the agent is stopped, paused or in a takeover, and the active task.",
+    description: "Reports whether the agent is stopped, paused or in a takeover, the active task, and where this session works (placement). placement: \"background\" moves this session to its own hidden display (only when the person asks for background work); \"foreground\" brings it back to the person's screen.",
     riskLevel: "low",
     schema: statusInput,
-    properties: {},
+    properties: { placement: { type: "string", enum: ["foreground", "background"], description: "Move this session: background (its own hidden display) or foreground (the person's screen)." } },
     summary: "Read status",
-    async handler(_input, context) {
-      const result = await finish("status", await callGoverned(context, "agent.status", {}), false);
+    async handler(input, context) {
+      const switched = input.placement === undefined || context.setPlacement === undefined ? undefined : await context.setPlacement(input.placement);
+      const status = await finish("status", await callGoverned(context, "agent.status", {}), false);
+      const where = context.placementInfo?.();
+      const lanes = context.laneInfo?.() ?? [];
+      const result: ToolResult = where === undefined || !status.ok ? status : {
+        ...status,
+        data: { ...(status.data as object), placement: where.placement, ...(where.display === undefined ? {} : { display: where.display }), ...(lanes.length === 0 ? {} : { lanes }) },
+        observations: [...(switched === undefined ? [] : [switched]), ...status.observations, where.placement === "background"
+          ? "This session works in the background: windows on the person's screen are out of reach. For independent jobs at the same time (a search, an app, a document), give each its own lane (lane: 2, 3, 4 on see, open, click, type, key...) and send those calls together: lanes run in parallel."
+          : "This session works on the person's screen."]
+      };
       const blocked = await desktopBlocked(context);
       if (blocked === undefined || !result.ok) return result;
       return { ...result, data: { ...(result.data as object), desktop: { available: false, code: DESKTOP_BLOCKED_CODE, reason: blocked } }, observations: [...result.observations, blocked] };

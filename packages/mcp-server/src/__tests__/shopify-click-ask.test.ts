@@ -56,7 +56,7 @@ const screenTarget = (name: string): ViewTarget => ({ kind: "screen", bounds: { 
 const domTarget = (name: string): ViewTarget => ({ kind: "dom", ref: "s1-e0", role: "button", name, enabled: true, blocked: false });
 
 function viewOf(windowKey: "w1" | "browser", target: ViewTarget) {
-  return rememberView({ windowKey, ...(windowKey === "browser" ? {} : { windowBounds: WIN }), source: windowKey === "browser" ? "dom" : "accessibility", targets: new Map([[1, target]]) });
+  return rememberView({ scope: "shopify-click", windowKey, ...(windowKey === "browser" ? {} : { windowBounds: WIN }), source: windowKey === "browser" ? "dom" : "accessibility", targets: new Map([[1, target]]) });
 }
 
 async function numberedClick(context: OsseoMcpContext, view: string): Promise<any> {

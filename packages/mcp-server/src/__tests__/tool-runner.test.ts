@@ -125,6 +125,11 @@ describe("governed tool runner", () => {
     expect(result.error?.code).toBe("invalid_input");
     expect(handler).not.toHaveBeenCalled();
     expect(logs.at(-1)?.errorCode).toBe("invalid_input");
+    // Names the field and the rule, never the value, so the failure log says what went wrong.
+    expect(result.observations[0]).toMatch(/^No action was executed\. Not accepted: value: too_small\.$/);
+    const extra = await runTool(writeTool(handler), { value: "ok", seconds: "secret-ish" }, makeContext(home, logs));
+    expect(extra.observations[0]).toContain("unrecognized_keys seconds");
+    expect(extra.observations[0]).not.toContain("secret-ish");
   });
 
   it("writes unexpected failures to the development log, redacted, and skips expected refusals", async () => {
@@ -144,6 +149,15 @@ describe("governed tool runner", () => {
     expect(failures[0]?.message).toContain("token=[redacted]");
     expect(JSON.stringify(failures[0])).not.toContain("abc123");
     expect(JSON.stringify(failures[0])).not.toContain("typed-secret-text");
+
+    // A wrapper that passes the same error on is not a second failure.
+    const wrapper = writeTool(async () => undefined);
+    wrapper.name = "test.wrap";
+    wrapper.execution = { ...stateChanging(), requiresConfirmationToken: false };
+    wrapper.handler = async () => runTool(failing, { value: "inner" }, context);
+    await runTool(wrapper, { value: "outer" }, context);
+    expect(failures.map((entry) => entry.tool)).toEqual(["test.write", "test.write"]);
+    failures.pop();
 
     // A confirmation prompt is the safety model working, not a defect to fix.
     const guarded = writeTool(async () => undefined);
@@ -444,6 +458,25 @@ describe("governed tool runner", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("shows one timeline row for a call and none for the calls it makes inside, except plan steps", async () => {
+    const home = await tempHome();
+    const context = makeContext(home, []);
+    const labels: string[] = [];
+    context.actionTimeline = { recorded: 0, begin: (tool: string) => { labels.push(tool); return async () => undefined; } } as unknown as NonNullable<OsseoMcpContext["actionTimeline"]>;
+    const inner = writeTool(async () => undefined);
+    inner.execution = { ...stateChanging(), requiresConfirmationToken: false };
+    const outer = (name: string) => ({
+      ...writeTool(async () => { await runTool(inner, { value: "inside" }, context); }),
+      name,
+      execution: { ...stateChanging(), requiresConfirmationToken: false }
+    }) as typeof inner;
+    expect((await runTool(outer("see"), { value: "look" }, context)).ok).toBe(true);
+    expect(labels).toEqual(["see"]);
+    labels.length = 0;
+    expect((await runTool(outer("computer.run_steps"), { value: "plan" }, context)).ok).toBe(true);
+    expect(labels).toEqual(["computer.run_steps", "test.write"]);
+  });
+
   it("shows an automatic action card before and during state-changing work", async () => {
     const home = await tempHome();
     const showWidget = vi.fn(async (_widget: OverlayWidget) => ({ ok: true, errors: [] }));
@@ -465,7 +498,7 @@ describe("governed tool runner", () => {
     const result = await runTool(tool, { value: "hello" }, context);
     expect(result.ok).toBe(true);
     expect(showWidget).toHaveBeenCalledTimes(1);
-    expect(showWidget.mock.calls[0]?.[0]).toMatchObject({ widgetId: "action-card", title: "Osseo · test.write" });
+    expect(showWidget.mock.calls[0]?.[0]).toMatchObject({ widgetId: "action-card", title: "Osseo" });
     expect(updateWidget).toHaveBeenCalled();
 
     const readTool: OsseoToolDefinition<Record<string, never>, unknown> = {

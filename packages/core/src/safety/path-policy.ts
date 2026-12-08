@@ -161,6 +161,10 @@ function protectionForPath(
     return "root";
   }
 
+  // The control panel's access token: unreadable, like a credential (it can approve and resume).
+  if (context.osseoDir !== undefined && isInsideOrEqual(normalizedPath, api.resolve(api.join(context.osseoDir, "run", "panel")), api)) {
+    return "credential";
+  }
   if (controlPlaneRoots(context.osseoDir, protectedPaths, api).some((root) => isInsideOrEqual(normalizedPath, root, api))) {
     return "osseo_control";
   }

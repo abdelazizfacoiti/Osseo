@@ -157,6 +157,11 @@ describe("see from the agent's own browser", () => {
     describe: async () => ({ sensitiveField: false })
   };
 
+  it("reads the agent page when asked for the window id it reported, \"browser\"", async () => {
+    const result = await run(fake({ browser, app: "firefox" }), { window: "browser", picture: "none" });
+    expect(result.data.window).toMatchObject({ id: "browser" });
+  });
+
   it("uses dom elements when the browser page is the active window", async () => {
     const context = fake({ browser, app: "chrome" });
     const result = await run(context, { picture: "none" });

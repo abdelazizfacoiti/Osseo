@@ -1,6 +1,5 @@
-import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { classifyPath, getDefaultPolicy, resolveAllowedWriteRoots } from "../index.js";
+import { classifyPath, getDefaultPolicy, isOsseoControlWindowTitle, resolveAllowedWriteRoots } from "../index.js";
 
 const homeDir = "/home/tester";
 const cwd = "/workspace";
@@ -59,5 +58,18 @@ describe("path policy", () => {
     expect(result.riskLevel).toBe("high");
     expect(result.isAllowedWriteRoot).toBe(false);
     expect(result.matchedRules).toContain("path.write.outside_allowed_roots");
+  });
+
+  it("keeps the control panel's token unreadable and its window out of reach", () => {
+    const osseoDir = "/home/tester/.osseo";
+    expect(classifyPath(`${osseoDir}/run/panel/token.json`, getDefaultPolicy(), { homeDir, cwd, osseoDir, access: "read" }).riskLevel).toBe("blocked");
+    // Windows: backslashes, another case, a forward slash.
+    const win = { homeDir: "C:\\Users\\p", cwd: "C:\\Users\\p", osseoDir: "C:\\Users\\p\\.osseo", access: "read" as const, platform: "win32" as const };
+    for (const file of ["C:\\Users\\p\\.osseo\\run\\panel\\token.json", "c:\\users\\P\\.OSSEO\\run\\Panel\\token.json", "C:/Users/p/.osseo/run/panel/token.json"]) {
+      expect(classifyPath(file, getDefaultPolicy(), win).riskLevel, file).toBe("blocked");
+    }
+    expect(classifyPath(`${osseoDir}/run/activity.json`, getDefaultPolicy(), { homeDir, cwd, osseoDir, access: "read" }).riskLevel).not.toBe("blocked");
+    expect(isOsseoControlWindowTitle("Osseo control panel — Mozilla Firefox")).toBe(true);
+    expect(isOsseoControlWindowTitle("Calculator")).toBe(false);
   });
 });

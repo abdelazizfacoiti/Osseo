@@ -1,6 +1,7 @@
 import { rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { failureLogPath, readFailures, summarizeFailures, type FailureEntry } from "@osseo/core";
+import { configuredLogFile } from "./log-file.js";
+import { failureLogPath, isDevFailure, readFailures, summarizeFailures, type FailureEntry } from "@osseo/core";
 
 /*
  * `osseo failures summary|show|clear`: read the development failure log that the server writes in every
@@ -29,8 +30,8 @@ export function parseSince(value: string | undefined, now: number = Date.now()):
   return Number.isNaN(Date.parse(value)) ? "invalid" : new Date(value).toISOString();
 }
 
-export function failureLogFile(agentHome: string, env: NodeJS.ProcessEnv = process.env): string {
-  return failureLogPath(env.OSSEO_LOG_FILE ?? path.join(agentHome, "logs", "osseo.jsonl"));
+export async function failureLogFile(agentHome: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return failureLogPath(await configuredLogFile(agentHome, env));
 }
 
 function line(entry: FailureEntry): string {
@@ -42,7 +43,7 @@ export async function failuresCommand(args: string[], agentHome: string, env: No
   const sub = first === undefined || first.startsWith("--") ? "summary" : first;
   if (sub !== "summary" && sub !== "show" && sub !== "clear") return { ok: false, command: "failures", error: FAILURES_USAGE };
   const command = `failures ${sub}`;
-  const file = failureLogFile(agentHome, env);
+  const file = await failureLogFile(agentHome, env);
 
   if (sub === "clear") {
     const files = [file, file.replace(/\.jsonl$/, ".1.jsonl")];
@@ -60,7 +61,8 @@ export async function failuresCommand(args: string[], agentHome: string, env: No
   const last = lastRaw === undefined ? 20 : Number(lastRaw);
   if (!Number.isInteger(last) || last < 1 || last > 1000) return { ok: false, command, error: "invalid_last: use a whole number from 1 to 1000" };
 
-  const all = await readFailures(file, { ...(since === undefined ? {} : { since }) });
+  // Filtered on read too: older logs hold codes that have since been judged expected.
+  const all = (await readFailures(file, { ...(since === undefined ? {} : { since }) })).filter((entry) => isDevFailure(entry.errorCode));
   const entries = tool === undefined ? all : all.filter((entry) => entry.tool === tool);
   if (entries.length === 0) return { ok: true, command, data: "No failures recorded." };
 

@@ -1,5 +1,5 @@
 import { redactSensitiveText } from "./safety/redaction.js";
-import { validateOverlayAnimation, validateOverlayStyleTokens, validateOverlayTargetBinding, type OverlayAnimation, type OverlayInteractionPolicy, type OverlayPlacement, type OverlaySensitivity, type OverlayStyleTokens, type OverlayTargetBinding, type OverlayWidgetComponent } from "./overlay.js";
+import { validateOverlayAnimation, validateOverlayStyleTokens, validateOverlayTargetBinding, type OverlayAnimation, type OverlayPlacement, type OverlaySensitivity, type OverlayStyleTokens, type OverlayTargetBinding, type OverlayWidgetComponent } from "./overlay.js";
 
 export const VISUAL_SURFACE_SCHEMA_VERSION = 1 as const;
 export const VISUAL_SURFACE_TYPES = [

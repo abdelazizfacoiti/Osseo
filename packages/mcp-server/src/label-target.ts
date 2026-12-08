@@ -23,7 +23,7 @@ export interface LabelCandidate {
   role?: string;
   center: { x: number; y: number };
   enabled?: boolean;
-  /** The control's box; present for accessibility matches only. */
+  /** The control's box (accessibility), or the padded box of the matched words (OCR). */
   bounds?: DesktopWindowBounds;
   source: "accessibility" | "ocr";
 }
@@ -103,6 +103,18 @@ async function accessibilityItems(
     limit: 25
   });
   if (!found.supported) return { available: false, reason: found.reason };
+  // GTK 4.14 reports 0,0 for every control. A control claiming the window's top-left corner is checked once against
+  // the app's toolkit; for GTK 4 the boxes are useless, and OCR (which has real positions) answers instead.
+  if (found.candidates.some((candidate) => candidate.bounds !== undefined && candidate.bounds.x === 0 && candidate.bounds.y === 0)) {
+    const tree = await context.linux.getAccessibilityTree({
+      ...(activeWindow.pid !== undefined ? { pid: activeWindow.pid } : { appName: activeWindow.appName! }),
+      maxDepth: 1,
+      maxNodes: 4
+    }).catch(() => undefined);
+    if (/^GTK\s+([4-9]|\d\d)/i.test(tree?.root?.toolkit ?? "")) {
+      return { available: false, reason: "This app (GTK 4) does not say where its controls are on the screen." };
+    }
+  }
   const items = found.candidates.flatMap((candidate: AccessibilityElementCandidate): LabelCandidate[] => {
     if (candidate.bounds === undefined || candidate.bounds.width <= 0 || candidate.bounds.height <= 0) return [];
     const name = (candidate.name ?? "").trim();
@@ -223,11 +235,13 @@ export async function resolveLabelTarget(
       candidates: []
     };
   }
-  const ocrMatches = ((ocr.data as { matches?: Array<{ text?: unknown; screenCenter?: { x: number; y: number } }> } | null)?.matches ?? []);
+  const ocrMatches = ((ocr.data as { matches?: Array<{ text?: unknown; screenCenter?: { x: number; y: number }; screenBounds?: DesktopWindowBounds }> } | null)?.matches ?? []);
   const items: LabelCandidate[] = ocrMatches.flatMap((match): LabelCandidate[] => {
     if (typeof match.text !== "string" || match.screenCenter === undefined) return [];
     if (!within(match.screenCenter, bounds)) return [];
-    return [{ name: match.text.trim(), center: match.screenCenter, source: "ocr" }];
+    // The words' box, padded a little so a guide mark surrounds the text instead of touching it.
+    const box = match.screenBounds === undefined ? {} : { bounds: { x: match.screenBounds.x - 6, y: match.screenBounds.y - 4, width: match.screenBounds.width + 12, height: match.screenBounds.height + 8 } };
+    return [{ name: match.text.trim(), center: match.screenCenter, source: "ocr", ...box }];
   });
   const choice = choose(items, wanted);
   const resolved = fromChoice(choice, query);

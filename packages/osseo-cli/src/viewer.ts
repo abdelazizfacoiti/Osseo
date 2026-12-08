@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { captureDisplayFrame, isValidDisplay } from "@osseo/os-linux";
+import { captureDisplayFrame, hideHostWindow, isValidDisplay, showHostWindow, signalHostWindow } from "@osseo/os-linux";
 import { parseFlags } from "./flags.js";
 import { WINDOWS_VIEWER_SCRIPT } from "@osseo/app-overlay";
 import { createHiddenDesktop, HIDDEN_DESKTOP_NAME } from "@osseo/os-windows";
@@ -33,6 +34,8 @@ export interface ViewerDeps {
   env?: NodeJS.ProcessEnv;
   /** Test seam: defaults to this machine. */
   platform?: NodeJS.Platform;
+  /** Whether a recorded display still runs (default: its X socket exists). */
+  displayLive?: (display: string) => boolean;
 }
 
 interface PidRecord { pid: number; framesPid?: number; display: string; startedAt: string }
@@ -109,7 +112,25 @@ async function runningViewers(agentHome: string, alive: (pid: number) => boolean
  * The background displays the servers started: one record per session in run/background-displays/, and
  * run/background-display.json (the newest) for servers from before several displays were recorded.
  */
-async function recordedDisplays(agentHome: string): Promise<string[]> {
+/** A Linux display is live while its X socket exists; a record left by a server that died names a dead one. */
+function displayLive(display: string): boolean {
+  const match = /^:(\d+)$/.exec(display);
+  return match === null || existsSync(`/tmp/.X11-unix/X${match[1]}`);
+}
+
+/** The pid of a recorded display's holder window (hidden displays only), from its server's record. */
+async function recordedHostWindowPid(agentHome: string, display: string): Promise<number | undefined> {
+  const directory = path.join(runDir(agentHome), "background-displays");
+  for (const name of (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.endsWith(".json"))) {
+    try {
+      const value = JSON.parse(await readFile(path.join(directory, name), "utf8")) as { display?: unknown; hostWindowPid?: unknown };
+      if (value.display === display && typeof value.hostWindowPid === "number") return value.hostWindowPid;
+    } catch { /* Being written. */ }
+  }
+  return undefined;
+}
+
+async function recordedDisplays(agentHome: string, live: (display: string) => boolean = displayLive): Promise<string[]> {
   const displays: string[] = [];
   const directory = path.join(runDir(agentHome), "background-displays");
   for (const name of (await readdir(directory).catch(() => [] as string[])).filter((entry) => entry.endsWith(".json")).sort()) {
@@ -122,7 +143,7 @@ async function recordedDisplays(agentHome: string): Promise<string[]> {
     const value = JSON.parse(await readFile(path.join(runDir(agentHome), "background-display.json"), "utf8")) as { display?: unknown };
     if (typeof value.display === "string" && !displays.includes(value.display)) displays.push(value.display);
   } catch { /* None recorded. */ }
-  return displays;
+  return displays.filter(live);
 }
 
 export async function viewerCommand(args: string[], agentHome: string, deps: ViewerDeps = {}): Promise<Output> {
@@ -132,15 +153,23 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
 
   if (action === "start") {
     const asked = parsed.values.get("display");
-    const displays = asked === undefined ? await recordedDisplays(agentHome) : [asked];
-    if (displays.length === 0) return fail("viewer start", "no_display: no background display is running (set execution.placement to background), or pass --display :N");
+    const displays = asked === undefined ? await recordedDisplays(agentHome, deps.displayLive) : [asked];
+    if (displays.length === 0) return fail("viewer start", "no_display: no agent is working in the background, so there is nothing to show yet. Move one there first (osseo panel, under Agents, or osseo placement background), or pass --display :N");
     const windows = (deps.platform ?? process.platform) === "win32";
-    if (!windows && asked === undefined && !parsed.flags.has("separate")) {
-      for (const display of displays) if (!isValidDisplay(display)) return fail("viewer start", "bad_display: use a value like :90");
+    if (asked === undefined && !parsed.flags.has("separate")) {
+      for (const display of displays) if (windows ? !HIDDEN_DESKTOP_NAME.test(display) : !isValidDisplay(display)) return fail("viewer start", windows ? "bad_display: the background desktop name is not one Osseo made" : "bad_display: use a value like :90");
       await rm(stopPath(agentHome), { force: true });
-      const existing = await runningViewer(agentHome, ALL, alive);
-      if (existing !== undefined) return fail("viewer start", `viewer_already_running (pid ${existing.pid}); stop it with: osseo viewer stop`);
-      const grid = await startLinuxGrid(agentHome, deps);
+      // Several agents' servers may ask at the same moment: one start at a time, under an exclusive lock file.
+      const lock = path.join(runDir(agentHome), "viewer-start.lock");
+      if (!(await takeStartLock(lock))) return fail("viewer start", "viewer_already_running: another start is under way");
+      let grid: Output;
+      try {
+        const existing = await runningViewer(agentHome, ALL, alive);
+        if (existing !== undefined) return fail("viewer start", `viewer_already_running (pid ${existing.pid}); stop it with: osseo viewer stop`);
+        grid = windows ? await startWindowsViewer(agentHome, ALL, deps) : await startLinuxGrid(agentHome, deps);
+      } finally {
+        await rm(lock, { force: true });
+      }
       if (!grid.ok) return grid;
       const pid = (grid.data as { pid: number }).pid;
       return { ok: true, command: "viewer start", data: { running: true, pid, display: ALL, displays, viewers: [{ pid, display: ALL }] } };
@@ -175,6 +204,19 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     return { ok: true, command: "viewer status", data: record === undefined ? { running: false, viewers: [] } : { running: true, pid: record.pid, display: record.display, startedAt: record.startedAt, viewers: records.map((one) => ({ pid: one.pid, display: one.display, startedAt: one.startedAt })) } };
   }
 
+  if (action === "show" || action === "hide") {
+    // `show`: bring one agent's background desktop in front of the person so they can use it themselves (the
+    // viewer's Take control); `hide`: put it away again. Only displays an Osseo server recorded.
+    const display = parsed.values.get("display") ?? "";
+    if (!isValidDisplay(display) || !(await recordedDisplays(agentHome, deps.displayLive)).includes(display)) return fail(`viewer ${action}`, "unknown_display: not a background display Osseo started");
+    const env = deps.env ?? process.env;
+    const holder = await recordedHostWindowPid(agentHome, display);
+    const done = holder !== undefined
+      ? await signalHostWindow(holder, display, action === "show", env)
+      : action === "show" ? await showHostWindow(display, env) : await hideHostWindow(display, env);
+    return done ? { ok: true, command: `viewer ${action}`, data: { display, shown: action === "show" } } : fail(`viewer ${action}`, "window_not_found");
+  }
+
   if (action === "guide-click") {
     // Internal, run by the viewer on a real click on its picture: where on the hidden desktop the person clicked.
     const desktop = parsed.values.get("desktop") ?? "";
@@ -194,7 +236,24 @@ export async function viewerCommand(args: string[], agentHome: string, deps: Vie
     return await frameLoop(agentHome, parsed.values.get("display"), Number(parsed.values.get("viewer-pid")), alive);
   }
 
-  return fail("viewer", "usage: osseo viewer start [--display :N] [--separate] | stop | status");
+  return fail("viewer", "usage: osseo viewer start [--display :N] [--separate] | show|hide --display :N | stop | status");
+}
+
+/** Creates the lock file exclusively; a lock older than 15 s (a start that died) is taken over. */
+async function takeStartLock(lock: string): Promise<boolean> {
+  for (let tries = 0; tries < 2; tries += 1) {
+    try {
+      const handle = await open(lock, "wx", 0o600);
+      await handle.writeFile(`${process.pid}\n`);
+      await handle.close();
+      return true;
+    } catch {
+      const age = await stat(lock).then((info) => Date.now() - info.mtimeMs).catch(() => 0);
+      if (age < 15_000) return false;
+      await rm(lock, { force: true });
+    }
+  }
+  return false;
 }
 
 /** Linux: one window for every agent's display, and one frame loop that pictures each recorded display. */
@@ -237,21 +296,31 @@ async function startLinuxViewer(agentHome: string, display: string, deps: Viewer
   return { ok: true, command: "viewer start", data: { pid: viewer.pid, display } };
 }
 
-/** Windows: the PowerShell viewer window plus the same frame loop, reading the hidden desktop by name. */
+/**
+ * Windows: the PowerShell viewer window plus the frame loop. For one hidden desktop, or (`ALL`) the agents window
+ * that shows every one as a tile.
+ */
 async function startWindowsViewer(agentHome: string, desktop: string, deps: ViewerDeps): Promise<Output> {
+  const grid = desktop === ALL;
   const node = deps.node ?? process.execPath;
   const entry = deps.entry ?? process.argv[1] ?? "";
-  await ensureRunDir(path.dirname(framesDir(agentHome, desktop)));
-  await ensureRunDir(framesDir(agentHome, desktop));
-  const frame = path.join(framesDir(agentHome, desktop), "frame.png");
+  const root = path.join(runDir(agentHome), "viewer");
+  await ensureRunDir(runDir(agentHome));
+  await ensureRunDir(root);
+  if (!grid) await ensureRunDir(framesDir(agentHome, desktop));
   const script = path.join(runDir(agentHome), "windows-viewer.ps1");
   await writeFile(script, WINDOWS_VIEWER_SCRIPT, "utf8");
   const childEnv: NodeJS.ProcessEnv = { ...(deps.env ?? process.env), OSSEO_HOME: agentHome };
   // Paths travel in the environment, so none is ever parsed as PowerShell.
-  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], { ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry, OSSEO_VIEWER_FRAME: frame, OSSEO_VIEWER_TITLE: `Osseo viewer ${desktop}`, OSSEO_VIEWER_DESKTOP: desktop });
+  const viewer = (deps.spawnProcess ?? windowsSpawn)("powershell.exe", ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script], {
+    ...childEnv, OSSEO_VIEWER_HOME: agentHome, OSSEO_VIEWER_NODE: node, OSSEO_VIEWER_ENTRY: entry,
+    ...(grid
+      ? { OSSEO_VIEWER_ROOT: root, OSSEO_VIEWER_TITLE: "Osseo agents", OSSEO_VIEWER_DESKTOP: "", OSSEO_VIEWER_FRAME: path.join(root, "frame.png") }
+      : { OSSEO_VIEWER_ROOT: "", OSSEO_VIEWER_TITLE: `Osseo viewer ${desktop}`, OSSEO_VIEWER_DESKTOP: desktop, OSSEO_VIEWER_FRAME: path.join(framesDir(agentHome, desktop), "frame.png") })
+  });
   if (viewer.pid === undefined) return fail("viewer start", "viewer_spawn_failed");
   viewer.unref();
-  const frames = (deps.spawnProcess ?? defaultSpawn)(node, [entry, "viewer", "frames", "--display", desktop, "--viewer-pid", String(viewer.pid)], childEnv);
+  const frames = (deps.spawnProcess ?? defaultSpawn)(node, [entry, "viewer", "frames", ...(grid ? ["--all"] : ["--display", desktop]), "--viewer-pid", String(viewer.pid)], childEnv);
   frames.unref();
   await writePid(agentHome, { pid: viewer.pid, ...(frames.pid === undefined ? {} : { framesPid: frames.pid }), display: desktop, startedAt: new Date().toISOString() });
   return { ok: true, command: "viewer start", data: { pid: viewer.pid, display: desktop } };
@@ -284,13 +353,15 @@ async function captureWindowsFrame(desktop: string, directory: string): Promise<
 async function allFramesLoop(agentHome: string, viewerPid: number, alive: (pid: number) => boolean): Promise<Output> {
   const { existsSync } = await import("node:fs");
   let shown: string[] = [];
+  const windows = process.platform === "win32";
   while (!existsSync(stopPath(agentHome)) && (!Number.isInteger(viewerPid) || alive(viewerPid))) {
-    const displays = (await recordedDisplays(agentHome)).filter((display) => isValidDisplay(display));
+    const displays = (await recordedDisplays(agentHome)).filter((display) => windows ? HIDDEN_DESKTOP_NAME.test(display) : isValidDisplay(display));
     for (const gone of shown.filter((display) => !displays.includes(display))) await rm(framesDir(agentHome, gone), { recursive: true, force: true });
     shown = displays;
     await Promise.all(displays.map(async (display) => {
       await ensureRunDir(framesDir(agentHome, display));
-      await captureDisplayFrame(display, { directory: framesDir(agentHome, display), timeoutMs: 3_000 });
+      if (windows) await captureWindowsFrame(display, framesDir(agentHome, display));
+      else await captureDisplayFrame(display, { directory: framesDir(agentHome, display), timeoutMs: 3_000 });
     }));
     await new Promise((resolve) => setTimeout(resolve, 500));
   }

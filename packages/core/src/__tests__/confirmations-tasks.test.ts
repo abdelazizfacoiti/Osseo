@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -193,6 +193,8 @@ describe("shell control-plane protection", () => {
     expect(classifyShellCommand("osseo confirm conf_12345678", policy, context)).toMatchObject({ blocked: true });
     expect(classifyShellCommand("osseo policy add --action send --decision allow --apply", policy, context)).toMatchObject({ blocked: true });
     expect(classifyShellCommand("osseo policy remove 3 --apply", policy, context)).toMatchObject({ blocked: true });
+    expect(classifyShellCommand("osseo panel", policy, context)).toMatchObject({ blocked: true });
+    expect(classifyShellCommand("osseo panel open", policy, context)).toMatchObject({ blocked: true });
     expect(classifyShellCommand("echo x >> ~/.osseo/policy.toml", policy, context)).toMatchObject({ blocked: true });
     expect(classifyShellCommand("cat ~/.osseo/config.json", policy, context)).toMatchObject({ blocked: true });
     expect(classifyShellCommand("python3 -c 'print(1)'", policy, context)).toMatchObject({ riskLevel: "high" });
