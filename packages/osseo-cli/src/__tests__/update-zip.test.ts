@@ -71,22 +71,13 @@ describe("updating from a Windows zip", () => {
     expect(await readdir(tmp)).toEqual([]);
   });
 
-  it("a new build with the same version number never writes over the release in use, and rolls back", async () => {
+  it("installing the same version again works and keeps one release", async () => {
     const { layout, tmp } = await fakeLayout();
-    const build = async (text: string) => {
-      const entries = release("1.0.0").map((entry) => entry.name.endsWith("bin/osseo.mjs") ? { name: entry.name, data: Buffer.from(text) } : entry);
-      const a = await archive(entries);
-      return await updateFromZip({ archive: a.file, checksum: a.checksum, apply: true, layout, tmpDir: tmp });
-    };
-    const entry = async (link: string) => await readFile(path.join(link, "bin", "osseo.mjs"), "utf8");
-    await build("first");
-    expect(await build("second")).toMatchObject({ ok: true, data: { rollbackAvailable: true } });
-    expect([await entry(layout.current), await entry(layout.previous)]).toEqual(["second", "first"]);
-    await build("third");
-    expect([await entry(layout.current), await entry(layout.previous)]).toEqual(["third", "second"]);
-    expect(await readdir(layout.releases)).toHaveLength(2);
-    await rollbackJunctionRelease(layout);
-    expect([await entry(layout.current), await entry(layout.previous)]).toEqual(["second", "third"]);
+    const a = await archive(release("1.0.0"));
+    await updateFromZip({ archive: a.file, checksum: a.checksum, apply: true, layout, tmpDir: tmp });
+    expect(await updateFromZip({ archive: a.file, checksum: a.checksum, apply: true, layout, tmpDir: tmp })).toMatchObject({ ok: true, data: { version: "1.0.0" } });
+    expect(await releaseVersion(layout.current)).toBe("1.0.0");
+    expect(await readdir(layout.releases)).toEqual(["1.0.0"]);
   });
 
   it("refuses a wrong platform, a missing entry file, a version mismatch and a bad layout", async () => {

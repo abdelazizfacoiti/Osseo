@@ -139,35 +139,5 @@ describe("action timeline when stopped", () => {
     expect(instance.widget().style?.semantic).toBe("danger");
     await instance.close();
   });
-  it("takes the panel down once a wait ends with nothing else to show", async () => {
-    let alerts: TimelineAlertState = { stopped: false, paused: false, attention: { source: "claude-code", reason: "permission" } };
-    const manager = new VisualSurfaceCoordinator(new HeadlessOverlayRenderer(), { sessionId: "wait-session" });
-    const instance = new ActionTimeline(manager, { sessionId: "wait-session", alertPollMs: 10, readAlerts: async () => alerts });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(instance.visible).toBe(true);
-    alerts = { stopped: false, paused: false };
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(instance.visible).toBe(false);
-    await instance.close();
-    await manager.close();
-  });
-
-  it("shows nothing while the session works in the background and gives the space back", async () => {
-    let quiet = false;
-    const manager = new VisualSurfaceCoordinator(new HeadlessOverlayRenderer(), { sessionId: "quiet-session" });
-    const instance = new ActionTimeline(manager, { sessionId: "quiet-session", alertPollMs: 10, quiet: () => quiet, readAlerts: async () => ({ stopped: false, paused: false }) });
-    await instance.begin("desktop.click", { x: 1, y: 1 })(toolSuccess({ tool: "desktop.click", riskLevel: "medium", data: {} }));
-    expect(instance.visible).toBe(true);
-    quiet = true;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(instance.visible).toBe(false);
-    await instance.begin("desktop.click", { x: 2, y: 2 })(toolSuccess({ tool: "desktop.click", riskLevel: "medium", data: {} }));
-    expect(instance.visible).toBe(false);
-    quiet = false;
-    await instance.begin("desktop.click", { x: 3, y: 3 })(toolSuccess({ tool: "desktop.click", riskLevel: "medium", data: {} }));
-    expect(instance.visible).toBe(true);
-    await instance.close();
-    await manager.close();
-  });
 });
 

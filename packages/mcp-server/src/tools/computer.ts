@@ -175,7 +175,7 @@ export function createComputerTools(): AnyOsseoToolDefinition<OsseoMcpContext>[]
           screenPromise,
           input.expectedWindow === undefined && input.windowAppears === undefined && input.titleMatches === undefined
             ? Promise.resolve(undefined)
-            : context.linux.listWindows({ limit: 50, includeTitles: true }).catch(() => undefined)
+            : context.linux.listWindows({ limit: 50 }).catch(() => undefined)
         ]);
         const activeMatched = input.expectedActiveWindow === undefined
           || (active.supported && active.activeWindow !== undefined && matches(input.expectedActiveWindow, active.activeWindow));

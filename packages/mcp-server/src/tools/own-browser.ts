@@ -82,8 +82,7 @@ export async function syncAllowedHosts(osseoDir: string): Promise<string[]> {
   } catch { /* no policy file: defaults */ }
   const file = allowedHostsFilePath(osseoDir);
   const hosts = allowedHostsFromRules(loaded.rules);
-  // The hosts themselves are part of the key: the administrator's file changes them without touching policy.toml.
-  const memoKey = `${file}|${key}|${hosts.join(",")}`;
+  const memoKey = `${file}|${key}`;
   if (lastPolicyKey.get(osseoDir) === memoKey) return hosts;
   const text = JSON.stringify(hosts, null, 2) + "\n";
   let existing: string | undefined;

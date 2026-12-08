@@ -50,7 +50,7 @@ export interface LinuxAutomation {
   checkDependency(input: { name: string; kind?: DependencyKind }): Promise<DependencyCheckResult>;
   detectApp(input: { appName: string }): Promise<AppDetectionResult>;
   listInstalledApps(input: { query?: string; limit?: number }): Promise<{ apps: InstalledAppSummary[]; truncated: boolean }>;
-  openApp(input: { appName: string; files?: string[] }): Promise<AppOpenResult>;
+  openApp(input: { appName: string }): Promise<AppOpenResult>;
   openUrl?(input: { url: string; browser?: UrlOpenBrowser }): Promise<UrlOpenResult>;
   getAppStrategy(input: { appName: string; taskType?: AppStrategyTaskType }): Promise<AppStrategyResult>;
   runSafeCommand(input: RunSafeCommandInput): Promise<ShellRunResult>;
@@ -99,9 +99,6 @@ export interface LinuxAutomation {
   backgroundAccessibility?: boolean;
   /** Where the background display's window sits on the person's screen (guide marks are drawn there). */
   backgroundOrigin?: () => Promise<{ x: number; y: number } | undefined>;
-  /** Linux background: bring the display's own (normally hidden) window in front of the person, or hide it again. */
-  backgroundReveal?: () => Promise<boolean>;
-  backgroundConceal?: () => Promise<boolean>;
   /**
    * Windows background placement: the hidden desktop is never on the person's screen, so guide marks are handed
    * to the viewer, which draws them over its picture of that desktop. undefined removes them.
@@ -127,8 +124,6 @@ export interface LinuxAutomation {
   /** Resolves on the person's next left-button press inside one of the regions. Read-only; absent on Windows. */
   waitForPointerPress?(input: { regions: Array<{ x: number; y: number; width: number; height: number }>; timeoutMs: number; signal?: AbortSignal }): Promise<{ pressed: true; index: number; x: number; y: number } | { pressed: false; reason: "timeout" | "aborted" | "unavailable"; detail?: string }>;
   getActiveWindowBounds?(): Promise<{ supported: boolean; bounds?: { x: number; y: number; width: number; height: number }; reason: string }>;
-  /** Shadow margins of a client-side decorated window (_GTK_FRAME_EXTENTS); undefined when unknown. */
-  getWindowFrameExtents?(windowId: string): Promise<{ left: number; right: number; top: number; bottom: number } | undefined>;
   getAccessibilityTree(input: {
     appName?: string;
     windowId?: string;
@@ -192,19 +187,6 @@ export interface OsseoRuntimeInfo {
 }
 
 export interface OsseoMcpContext {
-  /** This session's placement: switch it (the result is a note for the agent) and report it with the display. */
-  setPlacement?: (placement: "background" | "foreground") => Promise<string | undefined>;
-  placementInfo?: () => { placement: "background" | "foreground"; display?: string };
-  /**
-   * Lanes: more background displays for this session, so one agent drives several apps at the same time. Lane 1 is
-   * the session's own placement; lanes 2..4 start on first use (background only, Linux). Each lane has its own
-   * display, browser profile, views and execution queue, so calls to different lanes run in parallel.
-   */
-  laneContext?: (lane: number) => Promise<OsseoMcpContext>;
-  /** The lanes running now, with their displays (status reports them). */
-  laneInfo?: () => Array<{ lane: number; display: string; window?: string }>;
-  /** Background placement on Linux: the windows on the person's own screen (out of reach; listed so the agent can say so). */
-  personScreenWindows?: () => Promise<Array<{ windowId: string; title?: string; appName?: string }>>;
   sessionId: string;
   runtime?: OsseoRuntimeInfo;
   config: OsseoConfig;

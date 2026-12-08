@@ -28,7 +28,7 @@ export function createAgentTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {
     safety: { actionType: "observe" },
     async handler(_input, context): Promise<ToolResult<AgentStatusResult>> {
       const [runState, approval, handoff] = await Promise.all([
-        readRunState(context.config.osseoDir, context.sessionId),
+        readRunState(context.config.osseoDir),
         readActiveTaskApproval(context.config.osseoDir),
         readHandoff(context.config.osseoDir)
       ]);

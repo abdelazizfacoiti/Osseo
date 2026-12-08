@@ -20,7 +20,7 @@ export interface OverlayVisualConfig {
   /** Let XTEST (synthetic) clicks press control buttons. Off by default; remote-desktop users may need it. */
   allowSyntheticControl?: boolean;
 }
-export interface LinuxOverlayRendererOptions { environment?: OverlayEnvironment; mode?: OverlayRendererMode; sessionId?: string; pythonCommand?: string; scriptPath?: string; commandTimeoutMs?: number; startupTimeoutMs?: number; renderAckTimeoutMs?: number; maxRestarts?: number; /** After this long without a start, a failed renderer may be started again. */ restartWindowMs?: number; probe?: () => Promise<OverlayCapabilityReport> | OverlayCapabilityReport; spawnProcess?: LinuxOverlaySpawn; pidFilePath?: string | null; visual?: Partial<OverlayVisualConfig>; /** File Osseo touches while it injects pointer/keyboard input; control buttons ignore clicks while it is fresh. */ inputGuardPath?: string; }
+export interface LinuxOverlayRendererOptions { environment?: OverlayEnvironment; mode?: OverlayRendererMode; sessionId?: string; pythonCommand?: string; scriptPath?: string; commandTimeoutMs?: number; startupTimeoutMs?: number; renderAckTimeoutMs?: number; maxRestarts?: number; probe?: () => Promise<OverlayCapabilityReport> | OverlayCapabilityReport; spawnProcess?: LinuxOverlaySpawn; pidFilePath?: string | null; visual?: Partial<OverlayVisualConfig>; /** File Osseo touches while it injects pointer/keyboard input; control buttons ignore clicks while it is fresh. */ inputGuardPath?: string; }
 
 const RENDERER_PROCESS_PATTERN = "app-overlay/runtime/gtk3-renderer.py --protocol";
 export interface OverlayOrphanSweepResult { killed: number[]; skippedLive: number[]; }
@@ -104,8 +104,6 @@ export class LinuxOverlayRenderer implements OverlayRenderer {
   #closed = false;
   #restarts = 0;
   #startAttempts = 0;
-  #lastStartAt = 0;
-  readonly #restartWindowMs: number;
   #childState: "stopped" | "starting" | "running" | "failed" | "closed" = "stopped";
   #handshake: "not_attempted" | "pending" | "passed" | "failed" = "not_attempted";
   #runtimeState: "stopped" | "starting" | "handshaking" | "ready" | "rendering" | "degraded" | "closed" = "stopped";
@@ -131,7 +129,6 @@ export class LinuxOverlayRenderer implements OverlayRenderer {
     this.#startupTimeoutMs = Math.min(10_000, Math.max(500, options.startupTimeoutMs ?? 3_000));
     this.#renderAckTimeoutMs = Math.min(10_000, Math.max(250, options.renderAckTimeoutMs ?? this.#commandTimeoutMs));
     this.#maxRestarts = Math.min(1, Math.max(0, options.maxRestarts ?? 1));
-    this.#restartWindowMs = options.restartWindowMs ?? 60_000;
     this.#probeOverride = options.probe;
     this.#spawnProcess = options.spawnProcess ?? ((command, args, spawnOptions) => spawn(command, args, spawnOptions));
     this.#visual = options.visual ?? {};
@@ -259,10 +256,6 @@ export class LinuxOverlayRenderer implements OverlayRenderer {
     if (this.#starting !== undefined) return await this.#starting;
     if (this.#child !== undefined && this.#handshake === "passed") return true;
     if (this.#child !== undefined) this.#fail("renderer_protocol_error");
-    // The start limit stops crash loops, not recovery: a host lives for days and outlives a desktop shell crash.
-    if (this.#childState === "failed" && Date.now() - this.#lastStartAt >= this.#restartWindowMs) {
-      this.#startAttempts = 0; this.#restarts = 0; this.#report = probeLinuxOverlay({}); this.#probePromise = undefined;
-    }
     this.#starting = this.#start();
     try { return await this.#starting; } finally { this.#starting = undefined; }
   }
@@ -273,7 +266,6 @@ export class LinuxOverlayRenderer implements OverlayRenderer {
     if (this.#closed) return false;
     if (!report.supported || this.#startAttempts > this.#maxRestarts) { if (this.#lastFailure === undefined) this.#lastFailure = report.supported ? "renderer_start_timeout" : "renderer_start_unavailable"; return false; }
     this.#startAttempts += 1;
-    this.#lastStartAt = Date.now();
     let child: ChildProcessWithoutNullStreams;
     try { child = this.#spawnProcess(this.#pythonCommand, [this.#scriptPath, "--protocol"], { stdio: ["pipe", "pipe", "pipe"], env: this.#safeEnvironment() }); } catch { this.#fail("renderer_process_exited"); return false; }
     this.#childState = "starting"; this.#runtimeState = "handshaking"; this.#handshake = "pending"; this.#child = child; this.#buffer = "";

@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { classifyAppSensitivity, evaluateSafety, rankVisionTargets, toolFailure, toolSuccess, type DesktopWindowContext, type ToolResult, type VisionGroundingResult } from "@osseo/core";
@@ -33,7 +33,7 @@ function matches(expected: DesktopWindowContext, actual: DesktopWindowContext): 
   return (expected.windowId === undefined || expected.windowId === actual.windowId) && (expected.appName === undefined || expected.appName === actual.appName) && (expected.pid === undefined || expected.pid === actual.pid) && (expected.title === undefined || expected.title === actual.title);
 }
 
-async function prepare(input: Base, context: OsseoMcpContext): Promise<VisionGroundingResult | { imagePath: string; source: "osseo_screenshot" | "osseo_output"; basename: string; sensitivity: ReturnType<typeof classifyAppSensitivity> }> {
+async function prepare(input: Base, context: OsseoMcpContext, mode: "ocr" | "layout" | "target_search" = "ocr"): Promise<VisionGroundingResult | { imagePath: string; source: "osseo_screenshot" | "osseo_output"; basename: string; sensitivity: ReturnType<typeof classifyAppSensitivity> }> {
   let actual: DesktopWindowContext | undefined;
   if (input.activeWindow !== undefined) {
     const expected: DesktopWindowContext = {
@@ -102,7 +102,7 @@ function failure(tool: string, result: VisionGroundingResult) {
 }
 
 async function analyze(input: Base, context: OsseoMcpContext, mode: "ocr" | "layout" | "target_search" = "ocr"): Promise<VisionGroundingResult> {
-  const prepared = await prepare(input, context);
+  const prepared = await prepare(input, context, mode);
   if ("supported" in prepared) return prepared;
   if (context.linux.analyzeImage === undefined) return failResult("ocr_backend_unavailable");
   return context.linux.analyzeImage({ imagePath: prepared.imagePath, source: prepared.source, basename: prepared.basename, mode, maxItems: input.maxItems ?? 500 });
@@ -112,13 +112,6 @@ async function analyze(input: Base, context: OsseoMcpContext, mode: "ocr" | "lay
  * Fresh full-screen OCR matched against a query, in absolute screen coordinates. Read-only:
  * it never clicks or types. desktop.click uses it as the label fallback when AT-SPI has no match.
  */
-const HALT_CODES = new Set(["pause_requested", "emergency_stop_requested", "human_takeover_active"]);
-
-function sameWindow(window: DesktopWindowContext): DesktopWindowContext {
-  const { title: _title, ...rest } = window;
-  return rest.windowId === undefined && rest.pid === undefined ? window : rest;
-}
-
 /** OCR results by the picture's content: the same pixels are never read twice within a minute. */
 const OCR_CACHE = new Map<string, { at: number; data: VisionGroundingResult }>();
 const OCR_CACHE_MS = 60_000;
@@ -149,12 +142,7 @@ export async function findScreenTextMatches(
   if (screenshotTool !== undefined) {
     const captureResult = await runTool(screenshotTool, { outputDir: path.join(context.config.osseoDir, "screenshots"), filename, format: "png", ...(region === undefined ? {} : { region }) }, context);
     const captureData = captureResult.data as { path?: unknown } | null;
-    if (!captureResult.ok || typeof captureData?.path !== "string") {
-      // A pause, stop or takeover is the operator's doing: pass it on as itself, not as a capture failure.
-      const code = captureResult.error?.code;
-      if (code !== undefined && HALT_CODES.has(code)) return toolFailure({ tool: "vision.find_text_on_screen", riskLevel: "low", error: { code, message: captureResult.error?.message ?? "Execution is halted by the operator." }, observations: [code] });
-      return toolFailure({ tool: "vision.find_text_on_screen", riskLevel: "low", error: { code: "screen_capture_failed", message: captureResult.error?.message ?? "Fresh screen capture failed." }, observations: [code ?? "screen_capture_failed"] });
-    }
+    if (!captureResult.ok || typeof captureData?.path !== "string") return toolFailure({ tool: "vision.find_text_on_screen", riskLevel: "low", error: { code: "screen_capture_failed", message: captureResult.error?.message ?? "Fresh screen capture failed." }, observations: [captureResult.error?.code ?? "screen_capture_failed"] });
     capturePath = captureData.path;
   } else {
     const screenshotPath = path.join(context.config.osseoDir, "screenshots", filename);
@@ -170,16 +158,9 @@ export async function findScreenTextMatches(
   try { hash = createHash("sha256").update(await readFile(capturePath)).digest("hex"); } catch { hash = undefined; }
   const cacheKey = hash === undefined ? undefined : `${context.sessionId}:${hash}`;
   const cached = cacheKey === undefined ? undefined : OCR_CACHE.get(cacheKey);
-  let data: VisionGroundingResult;
-  try {
-    data = cached !== undefined && Date.now() - cached.at < OCR_CACHE_MS
-      ? cached.data
-      // Same window, by id and process: its title may change while it loads, which is not another window.
-      : await analyze({ imagePath: capturePath, activeWindow: sameWindow(current.activeWindow) }, context);
-  } finally {
-    // This capture was only for reading its text: keeping a picture of the screen would serve nothing.
-    await rm(capturePath, { force: true }).catch(() => undefined);
-  }
+  const data = cached !== undefined && Date.now() - cached.at < OCR_CACHE_MS
+    ? cached.data
+    : await analyze({ imagePath: capturePath, activeWindow: current.activeWindow }, context);
   if (!data.supported) return failure("vision.find_text_on_screen", data);
   if (cacheKey !== undefined && cached === undefined) {
     if (OCR_CACHE.size > 20) OCR_CACHE.delete(OCR_CACHE.keys().next().value as string);
@@ -190,53 +171,11 @@ export async function findScreenTextMatches(
   const dx = region?.x ?? 0;
   const dy = region?.y ?? 0;
   const shift = (box: { x: number; y: number; width: number; height: number }) => ({ ...box, x: box.x + dx, y: box.y + dy });
-  // OCR gives single words; a query of several words is also matched against the words joined along each line.
-  const items = /\s/.test(query.trim()) ? [...data.textItems, ...ocrPhrases(data.textItems)] : data.textItems;
-  const matches = items
+  const matches = data.textItems
     .filter((item) => input.match === "exact" ? item.text.toLowerCase() === query : item.text.toLowerCase().includes(query))
     .slice(0, input.limit ?? 20)
     .map((item) => ({ ...item, screenBounds: shift(item.bounds), screenCenter: { x: item.center.x + dx, y: item.center.y + dy }, coordinateSpace: "screen" as const }));
   return toolSuccess({ tool: "vision.find_text_on_screen", riskLevel: "low", data: { activeWindow: current.activeWindow, matches, warnings: [...data.warnings, "Coordinates are absolute screen suggestions only; revalidate active-window context before any click."], truncated: data.truncated }, observations: ["Captured fresh local OCR suggestions; no click occurred."] });
-}
-
-type OcrItem = { text: string; bounds: { x: number; y: number; width: number; height: number }; center: { x: number; y: number } };
-
-/**
- * Words on one line joined into runs: neighbours whose centers are within half a word's height vertically and whose
- * gap is under two heights. Each run keeps the union box, so a match on "Edit Mode" still has a place to point at.
- */
-export function ocrPhrases<T extends OcrItem>(words: readonly T[]): T[] {
-  const sorted = [...words].sort((a, b) => a.center.y - b.center.y || a.bounds.x - b.bounds.x);
-  const lines: T[][] = [];
-  for (const word of sorted) {
-    const line = lines.find((candidate) => {
-      const last = candidate[candidate.length - 1]!;
-      return Math.abs(last.center.y - word.center.y) <= Math.max(last.bounds.height, word.bounds.height) / 2;
-    });
-    if (line === undefined) lines.push([word]); else line.push(word);
-  }
-  const phrases: T[] = [];
-  for (const line of lines) {
-    line.sort((a, b) => a.bounds.x - b.bounds.x);
-    let run: T[] = [];
-    const flush = (): void => {
-      if (run.length > 1) {
-        const x = Math.min(...run.map((w) => w.bounds.x));
-        const y = Math.min(...run.map((w) => w.bounds.y));
-        const right = Math.max(...run.map((w) => w.bounds.x + w.bounds.width));
-        const bottom = Math.max(...run.map((w) => w.bounds.y + w.bounds.height));
-        phrases.push({ ...run[0]!, text: run.map((w) => w.text).join(" "), bounds: { x, y, width: right - x, height: bottom - y }, center: { x: Math.round((x + right) / 2), y: Math.round((y + bottom) / 2) } });
-      }
-      run = [];
-    };
-    for (const word of line) {
-      const last = run[run.length - 1];
-      if (last !== undefined && word.bounds.x - (last.bounds.x + last.bounds.width) > 2 * Math.max(last.bounds.height, word.bounds.height)) flush();
-      run.push(word);
-    }
-    flush();
-  }
-  return phrases;
 }
 
 export function createVisionTools(): AnyOsseoToolDefinition<OsseoMcpContext>[] {

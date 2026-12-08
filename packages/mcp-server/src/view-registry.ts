@@ -5,28 +5,17 @@ import { sameBounds } from "./screenshot-registry.js";
  * Numbered views from `see`. Every number in a view maps to a stored target. A view lives five
  * minutes, at most ten views are kept, and the next `see` on the same window replaces the old view
  * of it. A screen target is refused as stale when its window moved or resized after the view.
- * Views belong to a scope (the session, or one lane of it): a host process serves several sessions, and window ids
- * repeat across background displays, so one scope never sees or resolves another's views.
  */
 
 export type Box = { x: number; y: number; width: number; height: number };
 
 export type ViewTarget =
   | { kind: "dom"; ref: string; role: string; name: string; enabled: boolean; blocked: boolean }
-  | {
-    kind: "screen"; bounds: Box; enabled: boolean; blocked: boolean; role: string; name: string; windowId: string;
-    /**
-     * The app reports no usable position for its controls (GTK 4.14 gives every control 0,0): `bounds` holds only the
-     * size, and click and type go through accessibility (ui.activate, ui.set_text) with this element id and pid.
-     */
-    elementId?: string; pid?: number; positionUnknown?: boolean;
-  };
+  | { kind: "screen"; bounds: Box; enabled: boolean; blocked: boolean; role: string; name: string; windowId: string };
 
 export interface SeenView {
   id: string;
   createdAt: number;
-  /** The session (or lane) that took the view. */
-  scope: string;
   /** Key of the window the view belongs to ("browser" for the agent's own page). */
   windowKey: string;
   /** Window bounds when the view was taken; screen targets are stale once they differ. */
@@ -47,38 +36,36 @@ export const VIEW_LIMIT = 10;
 
 const views = new Map<string, SeenView>();
 
-function expire(now: number, scope?: string): void {
+function expire(now: number): void {
   for (const [id, view] of views) {
     if (now - view.createdAt > VIEW_TTL_MS) views.delete(id);
   }
-  if (scope === undefined) return;
-  const own = [...views.values()].filter((view) => view.scope === scope);
-  for (const view of own.slice(0, Math.max(0, own.length - VIEW_LIMIT))) views.delete(view.id);
+  while (views.size > VIEW_LIMIT) {
+    const oldest = views.keys().next().value;
+    if (oldest === undefined) break;
+    views.delete(oldest);
+  }
 }
 
-/** Stores a view, replacing any earlier view of the same window in the same scope, and returns it. */
-export function rememberView(entry: Omit<SeenView, "id" | "createdAt" | "scope"> & { scope?: string }, now = Date.now()): SeenView {
-  const scope = entry.scope ?? "";
-  expire(now, scope);
+/** Stores a view, replacing any earlier view of the same window, and returns it. */
+export function rememberView(entry: Omit<SeenView, "id" | "createdAt">, now = Date.now()): SeenView {
+  expire(now);
   for (const [id, view] of views) {
-    if (view.scope === scope && view.windowKey === entry.windowKey) views.delete(id);
+    if (view.windowKey === entry.windowKey) views.delete(id);
   }
-  const view: SeenView = { ...entry, scope, id: `v_${randomBytes(3).toString("hex")}`, createdAt: now };
+  const view: SeenView = { ...entry, id: `v_${randomBytes(3).toString("hex")}`, createdAt: now };
   views.set(view.id, view);
-  expire(now, scope);
+  expire(now);
   return view;
 }
 
-/** The view for an id, or the scope's newest view when no id is given. Another scope's view is unknown here. */
-export function recallView(id: string | undefined, now = Date.now(), scope = ""): SeenView | undefined {
+/** The view for an id, or the newest view when no id is given. */
+export function recallView(id: string | undefined, now = Date.now()): SeenView | undefined {
   expire(now);
-  if (id !== undefined) {
-    const view = views.get(id);
-    return view?.scope === scope ? view : undefined;
-  }
+  if (id !== undefined) return views.get(id);
   let newest: SeenView | undefined;
   for (const view of views.values()) {
-    if (view.scope === scope && (newest === undefined || view.createdAt >= newest.createdAt)) newest = view;
+    if (newest === undefined || view.createdAt >= newest.createdAt) newest = view;
   }
   return newest;
 }
@@ -92,12 +79,12 @@ export type TargetLookup =
  * Refuses unknown views and numbers, blocked and disabled elements, and moved windows.
  */
 export function lookupTarget(
-  input: { view?: string | undefined; n: number; scope?: string },
+  input: { view?: string | undefined; n: number },
   currentBounds: (view: SeenView) => Promise<Box | undefined>,
   now = Date.now()
 ): Promise<TargetLookup> {
   return (async (): Promise<TargetLookup> => {
-    const view = recallView(input.view, now, input.scope ?? "");
+    const view = recallView(input.view, now);
     if (view === undefined) {
       return input.view === undefined
         ? { ok: false, code: "no_view", message: "There is no view yet. Call see first." }
@@ -115,9 +102,7 @@ export function lookupTarget(
     }
     if (target.kind === "screen") {
       const now_ = await currentBounds(view);
-      // A control reached through accessibility does not depend on where the window is; it only has to still exist.
-      const positionFree = target.positionUnknown === true && now_ !== undefined;
-      if (!positionFree && (view.windowBounds === undefined || now_ === undefined || !sameBounds(view.windowBounds, now_))) {
+      if (view.windowBounds === undefined || now_ === undefined || !sameBounds(view.windowBounds, now_)) {
         return { ok: false, code: "view_stale", message: "The window moved or resized since this view, or is gone. Call see again." };
       }
     }
@@ -132,11 +117,11 @@ export function setPicture(viewId: string, picture: { scale: number; origin: { x
 }
 
 /** The newest view of one window, if it is still alive. */
-export function viewForWindow(windowKey: string, now = Date.now(), scope = ""): SeenView | undefined {
+export function viewForWindow(windowKey: string, now = Date.now()): SeenView | undefined {
   expire(now);
   let found: SeenView | undefined;
   for (const view of views.values()) {
-    if (view.scope === scope && view.windowKey === windowKey && (found === undefined || view.createdAt >= found.createdAt)) found = view;
+    if (view.windowKey === windowKey && (found === undefined || view.createdAt >= found.createdAt)) found = view;
   }
   return found;
 }

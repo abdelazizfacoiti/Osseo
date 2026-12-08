@@ -438,10 +438,6 @@ export type ExecutionPlacement = "foreground" | "background";
 export interface ExecutionConfig {
   /** Background runs browser/desktop work offscreen so the user keeps their screen. */
   placement: ExecutionPlacement;
-  /** Background: keep each display's own window hidden (default) or on the person's screen. */
-  backgroundWindow?: "hidden" | "visible";
-  /** Background: open the one viewer that shows every agent when a display starts (default true). */
-  backgroundViewer?: boolean;
   /** Wait for the human to pause typing or moving the mouse before injecting input. */
   yieldToUser?: boolean;
   /** Pause after this many state-changing actions per task; 0 disables the budget. */
@@ -471,8 +467,6 @@ export interface OsseoConfig {
   attention?: { sound?: boolean; soundIntervalMs?: number };
   /** onTaskFinish: write a session replay in the background when an explicit task finishes. Default false. */
   replay?: { onTaskFinish: boolean };
-  /** Days the captures Osseo named itself are kept; 0 keeps them. */
-  screenshots?: { retentionDays: number };
   /** Which tools tools/list shows. Hidden tools stay callable. Default desktop. */
   tools?: { profile: "desktop" | "full" };
   autoInstallDependencies?: boolean;
@@ -1011,10 +1005,6 @@ export interface AccessibilityTreeNode {
   children?: AccessibilityTreeNode[];
   /** AT-SPI ENABLED/SENSITIVE state; undefined when unknown. */
   enabled?: boolean;
-  /** Windows only: the focused one (AT-SPI ACTIVE). */
-  active?: boolean;
-  /** The application node only: toolkit name and version ("GTK 4.14.5"). */
-  toolkit?: string;
 }
 
 export interface AccessibilityElementCandidate {

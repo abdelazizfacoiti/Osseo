@@ -2,10 +2,7 @@
 /*
  * Background placement on Linux, end to end, through the built server:
  *
- * - a running session moves to background when the agent asks (status { placement }), and back, with no restart;
- *   other sessions and later edits of config.json do not move it;
- * - windows on the person's screen are named and refused with window_on_person_screen;
- * - background browsers use stable profile slots (background-1, ...), so a login is kept for the next session;
+ * - a running session switches to background when config.json changes, and back, with no restart;
  * - a desktop app opens on the background display, gets the keyboard, and is read and driven by number through
  *   its accessibility tree (see, click, type, key, ui.tree), which reaches only the background display's apps;
  * - the agent's browser fills a form there;
@@ -73,25 +70,11 @@ try {
   const first = await a("status");
   check("session A starts on the person's screen", first.ok === true && !existsSync(path.join(home, "run", "background-display.json")), why(first));
 
-  const switched = await a("status", { placement: "background" });
-  check("asking for background moves the running session there", switched.ok === true && switched.data?.placement === "background" && (switched.observations ?? []).some((line) => /now works in the background/.test(line)) && records().length === 1, why(switched));
+  writeConfig("background");
+  await sleep(1_200);
+  const switched = await a("windows");
+  check("changing config.json switches the running session to background", switched.ok === true && (switched.observations ?? []).some((line) => /Placement changed to background/.test(line)) && records().length === 1, why(switched));
   const displayA = records()[0];
-  const theirs = (() => { try { return execFileSync("xdotool", ["search", "--onlyvisible", "--name", "."], { encoding: "utf8" }).split("\n").filter(Boolean); } catch { return []; } })();
-  const listedA = await a("windows");
-  check("windows names the person's own windows as out of reach", (listedA.data?.onPersonScreen?.length ?? 0) > 0 && (listedA.observations ?? []).some((line) => /on the person's screen/.test(line)), why(listedA));
-  let refusal = { ok: true };
-  for (const id of theirs) { refusal = await a("see", { window: id }); if (refusal.error?.code === "window_on_person_screen") break; }
-  check("see on a window from the person's screen says it is out of reach", refusal.error?.code === "window_on_person_screen", why(refusal));
-  // Hidden: the display draws into an unmapped holder window the window manager never manages.
-  // The display is sized to fit the person's work area (at most 1280 wide), so read its real width.
-  const displayWidth = (display) => { try { return Number(/dimensions:\s+(\d+)x/.exec(execFileSync("xdpyinfo", ["-display", display], { encoding: "utf8" }))?.[1]); } catch { return -1; } };
-  const hostState = (display) => { try { const id = execFileSync("xdotool", ["search", "--name", `^Osseo background desktop ${display}$`], { encoding: "utf8" }).trim().split("\n")[0]; return /IsViewable/.test(execFileSync("xwininfo", ["-id", id], { encoding: "utf8" })) ? "shown" : "_NET_WM_STATE_HIDDEN"; } catch { return "missing"; } };
-  // Any managed window naming this display: the holder's title, or Xephyr's own "Xephyr on :N.0" top-level.
-  const managed = () => { try { return execFileSync("wmctrl", ["-l"], { encoding: "utf8" }).split("\n").filter((line) => line.includes(`Osseo background desktop ${displayA}`) || line.includes(`Xephyr on ${displayA}.`)).length; } catch { return -1; } };
-  check("the background display's own window stays hidden (never mapped, not managed by the window manager)", hostState(displayA) === "_NET_WM_STATE_HIDDEN" && managed() === 0, `${hostState(displayA)} managed=${managed()}`);
-  let autoViewer = false;
-  for (let i = 0; i < 20 && !autoViewer; i += 1) { await sleep(300); autoViewer = realTitles().includes("Osseo agents"); }
-  check("the Osseo agents window opens by itself", autoViewer, JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
 
   const opened = await a("open", { app: "gnome-calculator" });
   check("an app opens on the background display and gets the keyboard", opened.ok === true && /has the keyboard/.test(opened.data?.reason ?? ""), why(opened));
@@ -122,7 +105,7 @@ try {
   const activated = target === undefined ? { ok: false, error: { code: "no_target", message: "" } } : await a("ui.activate", { elementId: target });
   check("ui.activate presses it", activated.ok === true, why(activated));
   const shot = await a("desktop.screenshot", { outputDir: path.join(home, "shots"), filename: "bg.png", format: "png" });
-  check("desktop.screenshot pictures the background display", shot.ok === true && existsSync(String(shot.data?.path ?? "")) && shot.data?.screenshotMetadata?.imageWidth === displayWidth(displayA), why(shot));
+  check("desktop.screenshot pictures the background display", shot.ok === true && existsSync(String(shot.data?.path ?? "")) && shot.data?.screenshotMetadata?.imageWidth === 1280, why(shot));
   const ocr = await a("vision.find_text_on_screen", { query: "mod" });
   try { execFileSync("cp", [String(shot.data?.path), "/tmp/claude-1000/-home-zfc-Desktop-New-Folder/22bfd693-d1d4-4110-9240-703aca6b07b7/scratchpad/bgshot.png"]); } catch {}
   check("vision.find_text_on_screen reads it", ocr.ok === true && (ocr.data?.matches?.length ?? 0) > 0, why(ocr));
@@ -154,13 +137,9 @@ try {
   check("desktop.pointer works there", pointer.ok === true, why(pointer));
   const focused = await a("windows", { focus: calc?.windowId });
   check("windows focus switches between the background apps", focused.ok === true, why(focused));
-  // A word, not "7": GTK 4 gives no control positions, so the guide finds the label by OCR, which reads words reliably.
-  const guide = await a("guide.show", { steps: [{ label: "mod", text: "Press mod" }] });
-  const guideState = hostState(displayA);
-  check("guide.show brings the agent's desktop forward and marks the control on it", guide.ok === true && !/_NET_WM_STATE_HIDDEN/.test(guideState), `${guideState} ${why(guide)}`);
+  const guide = await a("guide.show", { steps: [{ label: "7", role: "push button", text: "Press seven" }] });
+  check("guide.show marks a control of the background display over its window on the person's screen", guide.ok === true || guide.error?.code === "background_display_hidden", why(guide));
   await a("guide.clear", {});
-  await sleep(500);
-  check("guide.clear hides the agent's desktop again", /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)), hostState(displayA));
 
   const web = await a("open", { url: pathToFileURL(page).href });
   check("the agent's browser opens a page in the background", web.ok === true, why(web));
@@ -171,20 +150,14 @@ try {
   if (field !== undefined) await a("type", { n: field, text: "Ada" });
   const save = pick("button", "Save name");
   const saved = save === undefined ? { ok: false, error: { code: "no_button", message: items.slice(0, 300) } } : await a("click", { n: save });
-  // The window's title follows the page's, sometimes more than a second later.
-  let titles = [];
-  for (let attempt = 0; attempt < 16 && !titles.some((title) => /Saved Ada/.test(title ?? "")); attempt += 1) {
-    await sleep(500);
-    titles = (await a("windows")).data?.windows?.map((window) => window.title) ?? [];
-  }
+  await sleep(800);
+  const titles = (await a("windows")).data?.windows?.map((window) => window.title) ?? [];
   check("the agent's browser took the form on the background display", saved.ok === true && titles.some((title) => /Saved Ada/.test(title ?? "")), `${why(saved)} titles=${JSON.stringify(titles)}`);
   check("the browser is not on the person's screen", count(realTitles(), /Osseo Background Form|Saved Ada/) === 0);
 
   // A second agent: its own session, its own display, at the same time.
   const b = await connect("background-check-b");
-  const bFirst = await b("status");
-  check("a new session starts on the person's screen even while another works in background", bFirst.data?.placement === "foreground" && records().length === 1, why(bFirst));
-  const bStatus = await b("status", { placement: "background" });
+  const bStatus = await b("windows");
   const displays = records();
   check("a second session gets its own background display", bStatus.ok === true && displays.length === 2 && new Set(displays).size === 2, JSON.stringify(displays));
   const bOpened = await b("open", { app: "gnome-calculator" });
@@ -193,21 +166,11 @@ try {
   const [aKey, bKey] = await Promise.all([a("key", { keys: "Escape" }), b("key", { sequence: ["2", "plus", "2", "Return"] })]);
   check("both agents act at the same time", aKey.ok === true && bKey.ok === true, `${why(aKey)} ${why(bKey)}`);
 
-  // One window for every agent (opened by the first agent's server): a tile per display, pictured by one frame loop.
-  const viewer = JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "status"], { env, encoding: "utf8" }));
-  const activity = readdirSync(path.join(home, "run", "background-displays")).map((name) => JSON.parse(readFileSync(path.join(home, "run", "background-displays", name), "utf8")).activity?.label);
-  check("each agent's last action is recorded for its tile (a short label)", activity.length === 2 && activity.every((label) => typeof label === "string" && label.length > 0 && label.length <= 200), JSON.stringify(activity));
-  const shown = await (async () => { try { return JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "show", "--display", displayA], { env, encoding: "utf8" })); } catch (error) { return { error: String(error.stdout ?? error) }; } })();
-  await sleep(500);
-  const shownState = hostState(displayA);
-  try { execFileSync(process.execPath, [CLI, "viewer", "hide", "--display", displayA], { env }); } catch { /* checked below */ }
-  await sleep(500);
-  check("Take control shows the agent's desktop and hides it again", shown.shown === true && !/_NET_WM_STATE_HIDDEN/.test(shownState) && /_NET_WM_STATE_HIDDEN/.test(hostState(displayA)), `${JSON.stringify(shown)} ${shownState}`);
+  // One window for every agent: a tile per display, pictured by one frame loop.
+  const viewer = JSON.parse(execFileSync(process.execPath, [CLI, "viewer", "start"], { env, encoding: "utf8" }));
   const pictures = () => displays.filter((display) => existsSync(path.join(home, "run", "viewer", display.replace(/[^A-Za-z0-9-]/g, ""), "frame.png")));
   for (let i = 0; i < 20 && pictures().length < displays.length; i += 1) await sleep(500);
-  const slot = (n) => { try { return readFileSync(path.join(home, "run", "background-slots", `${n}.lock`), "utf8"); } catch { return ""; } };
-  check("each background session holds its own browser profile slot", slot(1) !== "" && slot(2) !== "" && slot(1) !== slot(2) && existsSync(path.join(home, "browser", "profiles", "background-1")), `${slot(1)} | ${slot(2)}`);
-  check("one window shows every agent", viewer.running === true && (viewer.viewers ?? []).length === 1 && viewer.display === "all" && realTitles().includes("Osseo agents"), JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
+  check("viewer start opens one window for every agent", viewer.running === true && realTitles().includes("Osseo agents") && !realTitles().some((title) => /^Osseo viewer /.test(title)), JSON.stringify(realTitles().filter((title) => /Osseo/.test(title))));
   check("that window gets a picture of each agent's display", pictures().length === displays.length, JSON.stringify(pictures()));
   execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
   await sleep(1_500);
@@ -218,14 +181,10 @@ try {
   check("viewer start --separate opens one window per display, each named", displays.every((display) => realTitles().includes(`Osseo viewer ${display}`)), JSON.stringify(realTitles().filter((title) => /Osseo viewer/.test(title))));
   execFileSync(process.execPath, [CLI, "viewer", "stop"], { env });
 
-  const back = await a("status", { placement: "foreground" });
-  check("asking for foreground moves the session back to the person's screen", back.data?.placement === "foreground" && (back.observations ?? []).some((line) => /now works on the person's screen/.test(line)) && !records().includes(displayA), `${why(back)} records=${JSON.stringify(records())}`);
-  check("its profile slot is free again for the next background session", slot(1) === "", slot(1));
-  writeConfig("background");
-  await sleep(1_200);
-  const stays = await a("status");
-  check("editing config.json does not move a running session", stays.data?.placement === "foreground", why(stays));
   writeConfig("foreground");
+  await sleep(1_200);
+  const back = await a("status");
+  check("changing config.json back switches to the person's screen", (back.observations ?? []).some((line) => /Placement changed to foreground/.test(line)) && !records().includes(displayA), `${why(back)} records=${JSON.stringify(records())}`);
 } catch (error) {
   check("harness", false, error instanceof Error ? error.stack : String(error));
 } finally {
