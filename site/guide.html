@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>How to use Osseo</title>
+<meta name="description" content="Install Osseo, connect your agent, approve and stop actions, work in the background, and fix problems.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.5' y='2.5' width='19' height='19' rx='6' fill='none' stroke='%237c9cff' stroke-width='3'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%237c9cff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="index.html"><svg class="mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="6"/><circle cx="12" cy="12" r="3.2"/></svg>Osseo</a>
+  <nav><a href="index.html">Overview</a><a href="guide.html" aria-current="page">How to use</a><a href="reference.html">Reference</a><a class="gh" href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a></nav>
+</div></header>
+<div class="docs"><aside><nav class="toc" aria-label="On this page"><a href="#install">Install</a><a href="#setup">First run</a><a href="#connect">Connect</a><a href="#first">First task</a><a href="#screen">On screen</a><a href="#approve">Approvals</a><a href="#stop">Stop</a><a href="#rules">Rules</a><a href="#browser">Browser</a><a href="#background">Background</a><a href="#guide">Guide mode</a><a href="#repeat">Tasks and workflows</a><a href="#review">Review</a><a href="#update">Update</a><a href="#help">Problems</a></nav></aside><main class="prose"><h1>How to use Osseo</h1>
+
+<h2 id="install">1. Install</h2>
+<h3>Linux</h3>
+<p>You need x86_64, X11 (or Wayland with XWayland) and Node 20 or newer. The installer checks the download's SHA-256, installs into your home folder and never uses sudo.</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/abdelazizfacoiti/Osseo/main/scripts/install.sh | sh</code></pre>
+<p>Prefer to read the code first? Build it from a clone:</p>
+<pre><code>git clone https://github.com/abdelazizfacoiti/Osseo.git &amp;&amp; cd Osseo
+npm ci &amp;&amp; npm run build &amp;&amp; npm run release:build
+OSSEO_ARCHIVE="$PWD/release/osseo-linux-x64.tar.gz" sh scripts/install.sh</code></pre>
+<h3>Windows (experimental)</h3>
+<p>You need Windows 10 or 11 (x64), Node 20+, Git, and Chrome or Edge. No administrator rights. In PowerShell:</p>
+<pre><code>git clone https://github.com/abdelazizfacoiti/Osseo.git
+cd Osseo
+powershell -ExecutionPolicy Bypass -File scripts\install-from-source.ps1</code></pre>
+<p>Then open a new terminal. A real mouse click on a card's Stop button is not confirmed on every setup, so keep <code>osseo agent stop</code> ready.</p>
+
+<h2 id="setup">2. First run</h2>
+<pre><code>osseo setup guide</code></pre>
+<p>It lists missing desktop packages, runs a self-test, finds your agent apps and prints the command that connects each one. On Linux, <code>osseo setup deps --apply</code> installs the missing packages and asks for your password.</p>
+
+<h2 id="connect">3. Connect your agent</h2>
+<pre><code>osseo integrations claude add --apply   # or: codex, cursor, opencode, copilot, copilot-cli</code></pre>
+<p>Any other MCP client can use this:</p>
+<pre><code>{ "mcpServers": { "osseo": { "command": "osseo", "args": ["start"] } } }</code></pre>
+<p>Restart the client. In Claude Code auto mode, add <code>--allow-tools all</code> (or <code>read</code>) so Claude Code does not ask again for each Osseo tool. Osseo still asks you before consequential actions.</p>
+
+<h2 id="first">4. Try a first task</h2>
+<p class="say">"Use Osseo to open https://example.com and tell me what you see."</p>
+<p>Say "use Osseo" in your prompts. You do not need to name tools: describe what you want done.</p>
+
+<h2 id="screen">What you see on screen</h2>
+<p>A side panel keeps a timeline of every action, with Pause and Stop. The screen edge shows the state:</p>
+<div class="scroll"><table><thead><tr><th>Edge</th><th>Meaning</th></tr></thead><tbody><tr><td><span class="dot gray"></span>Gray</td><td>On and idle (with the frame set to <code>always</code>)</td></tr><tr><td><span class="dot blue"></span>Blue</td><td>An action is running</td></tr><tr><td><span class="dot green"></span>Green</td><td>Done</td></tr><tr><td><span class="dot amber"></span>Amber</td><td>Waiting for your approval, or paused</td></tr><tr><td><span class="dot red"></span>Red</td><td>An action failed</td></tr></tbody></table></div>
+<figure><img src="images/frame-3-done.jpg" alt="Green screen edge and a Done card" loading="lazy"><figcaption>Done.</figcaption></figure>
+
+<h2 id="approve">Approving actions</h2>
+<p>Routine work runs directly. Send, upload, delete, pay, private-data reads and high-risk actions show a preview and wait. A chime repeats until you answer. Approve in any of three places:</p>
+<ul>
+  <li>the prompt in your agent's chat,</li>
+  <li>the card on screen (only a real mouse press counts),</li>
+  <li>a terminal: <code>osseo confirmations</code>, then <code>osseo confirm &lt;id&gt;</code> or <code>osseo deny &lt;id&gt;</code>.</li>
+</ul>
+<p>One approval covers one exact action and expires after 15 minutes. <b>Always allow here</b> also saves a rule for that app or site.</p>
+<figure><img src="images/frame-4-approval.jpg" alt="Approval card with Approve, Always allow here and Deny" loading="lazy"><figcaption>An approval card.</figcaption></figure>
+
+<h2 id="stop">Pause, Stop and take over</h2>
+<ul>
+  <li>Press <b>Pause</b> or <b>Stop</b> on the panel.</li>
+  <li>From a terminal: <code>osseo agent pause</code> or <code>osseo agent stop</code>; continue with <code>osseo agent resume --pause</code> or <code>--stop</code>.</li>
+  <li><code>osseo shortcut install --apply</code> adds a keyboard shortcut for Stop.</li>
+  <li><code>osseo tray start</code> adds a tray icon with Stop, Pause and Resume.</li>
+  <li>If you start using the mouse or keyboard, the agent yields to you.</li>
+</ul>
+
+<h2 id="rules">Your rules</h2>
+<p>Rules live in <code>~/.osseo/policy.toml</code>. The first matching rule wins. Only you can write this file.</p>
+<pre><code>[[rule]]
+action = "send"            # any, send, upload, delete, pay, navigate, type, click
+site = "mail.example.com"  # optional; or app = "Slack"
+decision = "ask"           # allow, ask or never
+note = "check mail before it goes"</code></pre>
+<pre><code>osseo policy list
+osseo policy add --action pay --decision never --apply</code></pre>
+<p>No rule can unlock password, code or card fields, password managers, protected system paths or Osseo's own control files.</p>
+<h3>Rules for a whole machine <span class="tag">Next release</span></h3>
+<p>An administrator can add <code>ask</code> and <code>never</code> rules in <code>/etc/osseo/policy.toml</code> or <code>C:\ProgramData\Osseo\policy.toml</code>. The stricter rule always wins.</p>
+<h3>Control panel <span class="tag">Next release</span></h3>
+<p><code>osseo panel</code> opens a local page to see running agents, answer approvals, change settings and rules, and read recent failures. Agents cannot open or read it.</p>
+
+<h2 id="browser">Web tasks</h2>
+<p>The agent uses its own Chrome or Chromium profile, so it never sees your logins or history. When a site needs you to sign in, it asks: sign in inside the agent's window and press Continue. Password fields are never typed into.</p>
+
+<h2 id="background">Working in the background</h2>
+<p>The agent can work on a separate hidden display while you keep using your screen. Turn it on for new sessions in <code>~/.config/osseo/config.json</code>:</p>
+<pre><code>{ "execution": { "placement": "background" } }</code></pre>
+<p><code>osseo viewer start</code> shows what it is doing, with Pause, Resume and Stop. On Linux this needs <code>xserver-xephyr</code>.</p>
+<h3>Easier background work <span class="tag">Next release</span></h3>
+<ul>
+  <li>Just ask: "do this in the background". Only that session moves; ask it to come back when you like.</li>
+  <li>One "Osseo agents" window shows every background agent as a tile.</li>
+  <li>One agent can work on up to four displays at once ("lanes").</li>
+</ul>
+
+<h2 id="guide">Guide mode: it shows, you click</h2>
+<p>For apps you do not want driven, ask: <span class="say">"Show me where to click to do this."</span> Osseo draws boxes and labels, step by step, and never clicks for you.</p>
+
+<h2 id="repeat">Tasks, workflows and schedules</h2>
+<ul>
+  <li>Long jobs become tasks with a progress card. <code>osseo task watch &lt;id&gt; --follow</code> follows one.</li>
+  <li>Turn what the agent just did into a workflow: <code>osseo journal save &lt;name&gt; --apply</code>.</li>
+  <li>Run it again: <code>osseo workflow run &lt;name&gt;</code>. It still asks for approvals.</li>
+  <li>Run it on a timer (Linux and Windows): <code>osseo schedule add &lt;name&gt; --daily 09:00 --apply</code>.</li>
+</ul>
+
+<h2 id="review">Review what happened</h2>
+<ul>
+  <li><code>osseo replay build --last</code> makes a readable page of the last session.</li>
+  <li><code>~/.osseo/logs/osseo.jsonl</code> holds the redacted audit log.</li>
+  <li><code>osseo audit export --out actions.csv</code> exports it. <span class="tag">Next release</span></li>
+</ul>
+
+<h2 id="update">Update, roll back, uninstall</h2>
+<pre><code>osseo update --archive &lt;osseo-linux-x64.tar.gz&gt; --apply
+osseo host stop                    # next session uses the new build
+osseo update --rollback --apply
+osseo uninstall --yes              # keeps your data; --remove-data deletes it</code></pre>
+
+<h2 id="help">If something is wrong</h2>
+<div class="scroll"><table><thead><tr><th>Problem</th><th>Do this</th></tr></thead><tbody><tr><td>Not sure what works</td><td><code>osseo doctor</code>, then <code>osseo selftest</code></td></tr><tr><td>No panel or cards</td><td><code>osseo overlay status</code>, then <code>osseo host stop</code> and reconnect</td></tr><tr><td>The agent will not act</td><td><code>osseo agent status</code>: it may be stopped, paused or waiting for you</td></tr><tr><td>Something keeps failing</td><td><code>osseo failures</code></td></tr><tr><td>Your client blocks Osseo calls</td><td>Allow Osseo's tools in the client (see Connect above)</td></tr></tbody></table></div>
+<p>Still stuck? <a href="https://github.com/abdelazizfacoiti/Osseo/issues">Open an issue</a>. Security problems: see <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/SECURITY.md">SECURITY.md</a>.</p></main></div>
+<footer><div class="bar">
+  <p><b>Osseo</b> · Apache-2.0 · Early software with a single maintainer; tool names and configuration may change.
+  Items marked <span class="tag">Next release</span> are built and being tested; they are not in the current download.</p>
+  <p>An independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
+  Product names are trademarks of their owners and are used only to say which clients it works with.</p>
+</div></footer>
+</body>
+</html>
