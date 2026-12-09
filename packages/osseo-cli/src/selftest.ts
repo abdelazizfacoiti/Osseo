@@ -98,9 +98,9 @@ async function stop(server: ChildProcess): Promise<void> {
   clearTimeout(timer);
 }
 
-export async function selftestCommand(args: string[], agentHome: string, deps: SelftestDeps = {}): Promise<Output> {
+export async function selftestCommand(args: string[], _agentHome: string, deps: SelftestDeps = {}): Promise<Output> {
   const { flags } = parseFlags(args);
-  if (flags.has("viewer")) return selftestViewerCommand(args, agentHome, deps);
+  if (flags.has("viewer")) return selftestViewerCommand(args, deps);
   const json = flags.has("json");
   const mcpEntry = deps.mcpEntry;
   const steps: SelftestStep[] = STEP_NAMES.map((name) => ({ name, status: "skipped", ms: 0, detail: "skipped" }));
@@ -231,15 +231,26 @@ async function waitForBackgroundDisplay(home: string, timeoutMs: number): Promis
   return undefined;
 }
 
+/** The picture of any display the viewer shows: run/viewer/<display>/frame.png. */
+function framePaths(home: string): string[] {
+  const root = path.join(home, "run", "viewer");
+  try {
+    return readdirSync(root).map((name) => path.join(root, name, "frame.png"));
+  } catch {
+    return [];
+  }
+}
+
 async function waitForFrame(home: string, timeoutMs: number): Promise<{ bytes: number; ageMs: number } | undefined> {
-  const file = path.join(home, "run", "viewer", "frame.png");
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
-    try {
-      const info = statSync(file);
-      if (info.size > 0) return { bytes: info.size, ageMs: Date.now() - info.mtimeMs };
-    } catch {
-      /* no frame yet */
+    for (const file of framePaths(home)) {
+      try {
+        const info = statSync(file);
+        if (info.size > 0) return { bytes: info.size, ageMs: Date.now() - info.mtimeMs };
+      } catch {
+        /* no frame yet */
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
@@ -275,20 +286,34 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** The window processes of the viewers this home started (run/viewers/<slot>.json). */
+function viewerPids(home: string): number[] {
+  const folder = path.join(home, "run", "viewers");
+  let names: string[];
+  try {
+    names = readdirSync(folder).filter((name) => name.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const pids: number[] = [];
+  for (const name of names) {
+    try {
+      const record = JSON.parse(readFileSync(path.join(folder, name), "utf8")) as { pid?: unknown };
+      if (typeof record.pid === "number") pids.push(record.pid);
+    } catch {
+      /* unreadable record */
+    }
+  }
+  return pids;
+}
+
 /** Asks the viewer to stop, waits until its window process is gone, and ends it if it is not. Only then may the home go. */
 async function stopViewerAndWait(home: string, stopViewer: (target: string) => Promise<unknown>): Promise<void> {
-  let pid: number | undefined;
-  try {
-    const record = JSON.parse(readFileSync(path.join(home, "run", "viewer.pid"), "utf8")) as { pid?: unknown };
-    if (typeof record.pid === "number") pid = record.pid;
-  } catch {
-    /* no PID record: nothing to wait for */
-  }
+  const pids = viewerPids(home);
   await stopViewer(home).catch(() => undefined);
-  if (pid === undefined) return;
   const end = Date.now() + 5_000;
-  while (Date.now() < end && processAlive(pid)) await new Promise((resolve) => setTimeout(resolve, 100));
-  if (processAlive(pid)) {
+  while (Date.now() < end && pids.some(processAlive)) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (const pid of pids.filter(processAlive)) {
     try {
       process.kill(pid, "SIGTERM");
     } catch {
@@ -297,7 +322,7 @@ async function stopViewerAndWait(home: string, stopViewer: (target: string) => P
   }
 }
 
-export async function selftestViewerCommand(args: string[], agentHome: string, deps: ViewerSelftestDeps = {}): Promise<Output> {
+export async function selftestViewerCommand(args: string[], deps: ViewerSelftestDeps = {}): Promise<Output> {
   const { flags } = parseFlags(args);
   const json = flags.has("json");
   const steps: SelftestStep[] = VIEWER_STEP_NAMES.map((name) => ({ name, status: "skipped", ms: 0, detail: "skipped" }));
@@ -334,7 +359,8 @@ export async function selftestViewerCommand(args: string[], agentHome: string, d
     mkdirSync(work, { mode: 0o700 });
     const config = path.join(home, "config.json");
     // Background placement: the agent works on a nested display, and the viewer shows that display to the person.
-    writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background" }, autoInstallDependencies: false }), { mode: 0o600 });
+    // The self-test starts that viewer itself (and stops it), so the server must not open one too.
+    writeFileSync(config, JSON.stringify({ schemaVersion: 1, execution: { placement: "background", backgroundViewer: false }, autoInstallDependencies: false }), { mode: 0o600 });
     const formFile = path.join(work, "form.html");
     writeFileSync(formFile, VIEWER_FORM);
 

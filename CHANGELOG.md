@@ -1,6 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-07)
+
+- **Fixed:** `osseo failures` counted most failures twice (the tool you called and the one it uses inside).
+- **Clearer failures:** a covered browser element says what covers it; waits that time out no longer fill `osseo failures`.
+- **Fixed:** `see { window: "browser" }`, the id `see` itself reports for the agent's page, answered `window_not_found`.
+- **Fixed:** focusing a window of your own screen from a background session was logged as a focus failure.
+- **Fixed (Linux):** `key` reported success for a key name that does not exist, although nothing was pressed.
+- **Fixed:** cards (with Pause and Stop) could stay gone until Osseo was restarted, once the card process had died twice, for example in a desktop crash. It is now started again after a minute.
+- **Fixed:** `click`, `scroll` and `drag` with `x,y` read from a picture are refused when another window has taken focus since; before, they were used as screen pixels and landed elsewhere.
+- **Administrator policy:** a machine-wide `policy.toml` (`/etc/osseo/` or `C:\\ProgramData\\Osseo\\`) with `ask`/`never` rules that users and agents cannot loosen.
+- **Screenshots no longer pile up:** captures used only to read text are deleted at once, and captures Osseo named itself are removed after 7 days (`screenshots.retentionDays`, `0` keeps them). Files you named are never touched.
+- **`osseo audit`:** a summary of what agents did, and an export of every action (CSV or JSON lines) for your own records.
+- **Easier to read:** `osseo doctor` now answers in a few lines (`--json` keeps every detail), and `osseo help` lists commands by what they are for.
+- **Fixed (Windows):** updating to a new build with the same version number no longer deletes the release in use; the old build stays for `osseo update --rollback`.
+- **Panel does everything day to day:** a Tools section (health check, self-test, connect your apps, agents window, tray, stop shortcut, background service, records with CSV download, workflows, schedules, memory, rollback), and more settings, including apps agents must never touch. The command line stays.
+- **Plan approvals show what they cover:** the prompt for a multi-step plan now names the steps it approves, and an administrator's `ask` is never covered by a plan approval.
+- **Panel shows when it is your turn:** a take-over or hand-off that holds every agent is shown with what it waits for, and an “I'm done” button (before, the panel said Ready).
+- **Fixed:** `osseo audit`, `osseo failures` and the panel read the log where `logFile` in the config puts it; with a moved log they said nothing had happened. `osseo replay` follows it too, and no longer lists a failed action twice.
+- **Fixed:** `osseo selftest --viewer` failed since the server began opening the agents window itself, and could leave that window running.
+- **Fixed (Windows):** Pause, Resume and Stop in the agents viewer and the tray menu ignored the first real click and needed a second one.
+- **Control panel:** `osseo panel` opens a local page in your browser to see running agents (pause, stop, move between screen and background), answer approvals, change settings and rules, and read recent failures. Agents cannot open or read it.
+- **Lanes:** a background session can drive up to four displays at once (`lane` 1-4), in parallel, on Linux and Windows.
+- **Background is per session:** ask an agent to work in the background and only that session moves; `osseo placement` sets where new sessions start. Browser logins persist in stable background profiles.
+- **One agents window** with a tile per background agent or lane, on Linux and now Windows.
+- **`open { app, file }`** opens a file in an app; background editors start as their own instance.
+- **Windows:** lanes, open with a file, per-agent controls and Settings in the viewer, tray entries for the viewer and the panel, Win+arrow/D/M on hidden desktops. Fixed: the viewer's reads could block record updates.
+- **Fixed:** password fields in desktop apps were not marked sensitive, so their text could appear in accessibility reads. Two sessions on one shared host could see each other's numbered views. The side panel could keep its screen space after a wait ended. `wait` now ends at once when paused; focus without a window manager no longer reports false failures; a changed window title no longer fails on-screen text checks. Failure logs name the invalid field.
+- **Security:** `cross-spawn` updated (critical advisory on Windows).
 
 ## 0.1.1 (2026-11-24)
 

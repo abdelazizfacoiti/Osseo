@@ -40,7 +40,7 @@ const overlaySchema = z.object({
   targetRingDurationMs: z.number().int().min(200).max(2_000).optional(),
   pillAutoHideMs: z.number().int().min(0).max(30_000).optional()
 }).strict();
-const executionSchema = z.object({ placement: z.enum(["foreground", "background"]).optional(), yieldToUser: z.boolean().optional(), maxActionsPerTask: z.number().int().min(0).max(100_000).optional() }).strict();
+const executionSchema = z.object({ placement: z.enum(["foreground", "background"]).optional(), backgroundWindow: z.enum(["hidden", "visible"]).optional(), backgroundViewer: z.boolean().optional(), yieldToUser: z.boolean().optional(), maxActionsPerTask: z.number().int().min(0).max(100_000).optional() }).strict();
 const speechSchema = z.object({
   enabled: z.boolean().optional(),
   providerPreference: z.array(z.enum(["espeak-ng", "piper", "speech-dispatcher"])).min(1).max(3).optional(),
@@ -70,6 +70,7 @@ const configFileSchema = z
     approvals: z.object({ chat: z.boolean().optional() }).strict().optional(),
     attention: z.object({ sound: z.boolean().optional(), soundIntervalMs: z.number().int().min(2_000).max(120_000).optional() }).strict().optional(),
     replay: z.object({ onTaskFinish: z.boolean().optional() }).strict().optional(),
+    screenshots: z.object({ retentionDays: z.number().int().min(0).max(3650).optional() }).strict().optional(),
     tools: z.object({ profile: z.enum(["desktop", "full"]).optional() }).strict().optional(),
     autoInstallDependencies: z.boolean().optional(),
     speech: speechSchema.optional(),
@@ -176,7 +177,8 @@ export async function loadOsseoConfig(options: LoadConfigOptions = {}): Promise<
     pillAutoHideMs: fileConfig.overlay?.pillAutoHideMs ?? 30_000
   };
   const placement = z.enum(["foreground", "background"]).parse(env.OSSEO_EXECUTION_PLACEMENT ?? fileConfig.execution?.placement ?? "foreground");
-  const execution = { placement, yieldToUser: fileConfig.execution?.yieldToUser ?? true, maxActionsPerTask: fileConfig.execution?.maxActionsPerTask ?? 500 };
+  // Background placement: each display's own window stays hidden and one viewer shows every agent (default).
+  const execution = { placement, backgroundWindow: fileConfig.execution?.backgroundWindow ?? "hidden", backgroundViewer: fileConfig.execution?.backgroundViewer ?? true, yieldToUser: fileConfig.execution?.yieldToUser ?? true, maxActionsPerTask: fileConfig.execution?.maxActionsPerTask ?? 500 };
   const speech = {
     enabled: fileConfig.speech?.enabled ?? true,
     providerPreference: fileConfig.speech?.providerPreference ?? ["espeak-ng", "piper", "speech-dispatcher"] as Array<"espeak-ng" | "piper" | "speech-dispatcher">,
@@ -211,6 +213,7 @@ export async function loadOsseoConfig(options: LoadConfigOptions = {}): Promise<
       ...(fileConfig.attention.soundIntervalMs === undefined ? {} : { soundIntervalMs: fileConfig.attention.soundIntervalMs })
     } }),
     replay: { onTaskFinish: fileConfig.replay?.onTaskFinish ?? false },
+    screenshots: { retentionDays: fileConfig.screenshots?.retentionDays ?? 7 },
     tools: { profile: z.enum(["desktop", "full"]).parse(env.OSSEO_TOOLS_PROFILE ?? fileConfig.tools?.profile ?? "desktop") },
     autoInstallDependencies: fileConfig.autoInstallDependencies ?? true,
     speech,

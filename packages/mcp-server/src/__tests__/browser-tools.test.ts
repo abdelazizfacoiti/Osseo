@@ -65,6 +65,14 @@ describe("browser tools", () => {
     expect((await runTool(tool("browser.click"), { ref: "s1-e0" }, context(home, closed.browser))).error?.code).toBe("browser_not_open");
   });
 
+  it("says what covers an obscured element", async () => {
+    const home = await tempHome();
+    const fake = fakeBrowser({ elements: { "s1-e0": element({}) } });
+    fake.browser.click = async () => ({ ok: false, reason: "element_obscured", cover: "div role=dialog" });
+    const result = await runTool(tool("browser.click"), { ref: "s1-e0" }, context(home, fake.browser));
+    expect(result.error).toMatchObject({ code: "element_obscured", message: "Click failed: the element is covered by <div role=dialog>." });
+  });
+
   it("clicks ordinary controls directly and marks page text as untrusted", async () => {
     const home = await tempHome();
     const fake = fakeBrowser({ elements: { "s1-e0": element({}) } });

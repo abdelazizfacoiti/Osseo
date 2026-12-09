@@ -565,6 +565,25 @@ export async function getLinuxActiveWindowBounds(context: LinuxDesktopContext = 
   return [x, y, width, height].every(Number.isInteger) && width > 0 && height > 0 ? { supported: true, bounds: { x, y, width, height }, reason: "Read active X11 window geometry." } : { supported: false, reason: "Unable to read active window geometry." };
 }
 
+/** Parses `xprop -id <w> _GTK_FRAME_EXTENTS` ("... = 61, 61, 61, 61": left, right, top, bottom); exported for tests. */
+export function parseGtkFrameExtents(stdout: string): { left: number; right: number; top: number; bottom: number } | undefined {
+  const hit = /_GTK_FRAME_EXTENTS\(CARDINAL\)\s*=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)/.exec(stdout);
+  return hit === null ? undefined : { left: Number(hit[1]), right: Number(hit[2]), top: Number(hit[3]), bottom: Number(hit[4]) };
+}
+
+/**
+ * The invisible margin a client-side decorated window (GTK) keeps around its frame for shadows: the X window is that
+ * much larger than what the app draws as its window. Zero margins when the property is missing (server decorations).
+ */
+export async function getLinuxWindowFrameExtents(windowId: string, context: LinuxDesktopContext = {}): Promise<{ left: number; right: number; top: number; bottom: number } | undefined> {
+  if (!/^(0x[0-9a-f]+|\d+)$/i.test(windowId)) return undefined;
+  const xprop = await findCommandPath("xprop", context);
+  if (xprop === undefined) return undefined;
+  const result = await runDesktopCommand(xprop, ["-id", windowId, "_GTK_FRAME_EXTENTS"], context).catch(() => undefined);
+  if (result === undefined) return undefined;
+  return parseGtkFrameExtents(result.stdout) ?? { left: 0, right: 0, top: 0, bottom: 0 };
+}
+
 /** Parses `xwininfo -id` output into the window's absolute client rectangle; exported for tests. */
 export function parseXwininfoRect(stdout: string): DesktopWindowBounds | undefined {
   const num = (label: string): number | undefined => { const hit = new RegExp(`^\\s*${label}:\\s*(-?\\d+)`, "m").exec(stdout); return hit === null ? undefined : Number(hit[1]); };
@@ -1121,7 +1140,13 @@ async function activateWindowById(
   // Without a window manager there is nothing to activate through; give the window X input focus directly.
   await runDesktopCommand(xdotoolPath, ["windowfocus", targetId], context).catch(() => undefined);
   await runDesktopCommand(xdotoolPath, ["windowraise", targetId], context).catch(() => undefined);
-  if ((await readActiveWindowId(xdotoolPath, context)) === targetId) {
+  // X applies the focus change asynchronously: read it back a few times before calling it a failure.
+  let focusedNow = false;
+  for (let attempt = 0; attempt < 6 && !focusedNow; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 50));
+    focusedNow = (await readActiveWindowId(xdotoolPath, context)) === targetId;
+  }
+  if (focusedNow) {
     return {
       focused: true,
       backend: "xdotool",
@@ -1157,13 +1182,18 @@ export async function sendLinuxHotkey(
 
   const result = await runDesktopCommand(verification.xdotoolPath, xdotoolHotkeyArguments(input.keys, input.repeat), context);
 
+  // xdotool skips a key name it does not know and still exits 0, so its warning is the only sign.
+  const unknownKey = /No such key name/.test(result.stderr);
+  const sent = result.exitCode === 0 && !unknownKey;
   return {
-    supported: result.exitCode === 0,
+    supported: sent,
     backend: verification.backend,
-    sent: result.exitCode === 0,
+    sent,
     keys: input.keys,
     activeWindow: verification.activeWindow,
-    reason: result.exitCode === 0 ? "Sent a hotkey to the active X11 window." : "The hotkey backend did not complete successfully."
+    reason: sent ? "Sent a hotkey to the active X11 window."
+      : unknownKey ? "A key name is not known, so it was not pressed. Use X key names such as Return, Tab, ctrl+a or slash."
+      : "The hotkey backend did not complete successfully."
   };
 }
 

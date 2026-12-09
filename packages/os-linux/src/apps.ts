@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   classifyAppSensitivity,
   createGuideSuggestion,
@@ -377,11 +377,14 @@ export function routeLinuxAppStrategy(
 }
 
 export async function openLinuxApp(
-  input: { appName: string },
+  input: { appName: string; files?: string[] },
   policy: RuntimePolicy,
   context: LinuxLookupContext = {},
-  /** Added after the app's own arguments (a background display gives browsers their own profile this way). */
-  extraArgs: (command: string) => string[] = () => []
+  /**
+   * Background display only: arguments added after the app's own (browsers get their own profile), the environment
+   * for this command, and the started process (to watch whether it stays up). stderr is piped when onSpawn is given.
+   */
+  launch: { args?: (command: string) => string[]; env?: (command: string, env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv; onSpawn?: (child: ChildProcess) => void } = {}
 ): Promise<AppOpenResult> {
   const detection = await detectLinuxApp({ appName: input.appName }, policy, context);
 
@@ -398,7 +401,8 @@ export async function openLinuxApp(
   const commandArgs =
     desktopEntry?.exec === undefined ? [detection.executablePath ?? input.appName] : parseDesktopExec(desktopEntry.exec);
   const command = commandArgs[0];
-  const args = [...commandArgs.slice(1), ...(command === undefined ? [] : extraArgs(command))];
+  // Files go last, after the app's own options; the caller has checked them against the path policy.
+  const args = [...commandArgs.slice(1), ...(command === undefined || launch.args === undefined ? [] : launch.args(command)), ...(input.files ?? [])];
 
   if (command === undefined) {
     const result: AppOpenResult = {
@@ -415,11 +419,12 @@ export async function openLinuxApp(
     return result;
   }
 
+  const baseEnv = context.env ?? process.env;
   const child = spawn(command, args, {
     detached: true,
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", launch.onSpawn === undefined ? "ignore" : "pipe"],
     shell: false,
-    env: context.env ?? process.env
+    env: launch.env === undefined ? baseEnv : launch.env(command, baseEnv)
   });
   // Wait for the spawn or its failure: a name that is not a program (on Windows, a command without
   // its .exe) must be reported as not opened, not as launched, and must not crash the server.
@@ -441,6 +446,7 @@ export async function openLinuxApp(
     return failed;
   }
   child.unref();
+  launch.onSpawn?.(child);
 
   const result: AppOpenResult = {
     opened: true,

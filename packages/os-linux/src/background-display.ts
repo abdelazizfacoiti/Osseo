@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 
@@ -19,15 +20,22 @@ export interface BackgroundDisplayOptions {
   height?: number;
   /** First display number to try. */
   firstDisplay?: number;
+  /** Part of the work area's width that Osseo's own side dock may take later (0.18 for the default dock). */
+  reserveWidthFraction?: number;
   env?: NodeJS.ProcessEnv;
   executable?: string;
   startupTimeoutMs?: number;
   /** Start a private accessibility bus for the display (default true). */
   accessibility?: boolean;
+  /**
+   * Keep the display off the person's screen: Xephyr draws into an unmapped holder window (runtime/host_window.py)
+   * that the window manager never sees until showHost maps it. The viewer shows the display meanwhile.
+   */
+  hidden?: boolean;
 }
 
 export type BackgroundDisplayResult =
-  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined> }
+  | { ok: true; display: string; env: NodeJS.ProcessEnv; stop: () => Promise<void>; accessibility: boolean; hostOrigin: () => Promise<{ x: number; y: number } | undefined>; showHost: () => Promise<boolean>; hideHost: () => Promise<boolean>; hostWindowPid?: number; width: number; height: number; /** False once the display's X server has ended (closed, killed or crashed). */ alive: () => boolean }
   | { ok: false; reason: string };
 
 export function findXephyr(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -52,29 +60,53 @@ export function backgroundEnvironment(base: NodeJS.ProcessEnv, display: string):
   return env;
 }
 
+/**
+ * The background display's size: 1280x800, or smaller so that its window, title bar included, fits the person's work
+ * area. A display larger than the work area was shrunk by the window manager when shown (Take control, a guide):
+ * the guide refused to draw and the person saw a cut-off desktop. Exported for tests.
+ */
+export function fitBackgroundSize(workArea: { width: number; height: number } | undefined, reserveWidthFraction = 0): { width: number; height: number } {
+  if (workArea === undefined) return { width: 1280, height: 800 };
+  workArea = { width: workArea.width * (1 - Math.max(0, Math.min(0.5, reserveWidthFraction))), height: workArea.height };
+  const fit = (value: number, limit: number, floor: number): number => Math.max(floor, Math.min(limit, Math.floor(value / 8) * 8));
+  return { width: fit(workArea.width - 32, 1280, 800), height: fit(workArea.height - 72, 800, 600) };
+}
+
+/** The person's work area (_NET_WORKAREA of the first desktop), or undefined without a window manager or xprop. */
+async function personWorkArea(env: NodeJS.ProcessEnv): Promise<{ width: number; height: number } | undefined> {
+  const out = await run("xprop", ["-root", "_NET_WORKAREA"], env);
+  const hit = out === undefined ? null : /=\s*-?\d+,\s*-?\d+,\s*(\d+),\s*(\d+)/.exec(out);
+  return hit === null ? undefined : { width: Number(hit[1]), height: Number(hit[2]) };
+}
+
 export async function startBackgroundDisplay(options: BackgroundDisplayOptions = {}): Promise<BackgroundDisplayResult> {
   const base = options.env ?? process.env;
   const executable = options.executable ?? findXephyr(base);
   if (executable === undefined) return { ok: false, reason: "Xephyr is not installed (apt package xserver-xephyr)." };
   if (base.DISPLAY === undefined || base.DISPLAY === "") return { ok: false, reason: "A nested display needs a running X session to appear in." };
-  let number = options.firstDisplay ?? 90;
-  while (number < 120 && displayInUse(number)) number += 1;
-  if (number >= 120) return { ok: false, reason: "No free display number between :90 and :119." };
-  const display = `:${number}`;
-  const width = options.width ?? 1280;
-  const height = options.height ?? 800;
-  const child: ChildProcess = spawn(executable, [display, "-screen", `${width}x${height}`, "-title", "Osseo background desktop", "-no-host-grab", "-noreset", "-nolisten", "tcp"], { stdio: "ignore", env: base });
-  let exited = false;
-  child.once("exit", () => { exited = true; });
-  child.once("error", () => { exited = true; });
-  const deadline = Date.now() + (options.startupTimeoutMs ?? 8_000);
-  while (!existsSync(`/tmp/.X11-unix/X${number}`)) {
-    if (exited || Date.now() > deadline) {
-      if (!exited) child.kill("SIGTERM");
-      return { ok: false, reason: exited ? "Xephyr exited during startup." : "Xephyr did not open its display in time." };
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const fitted = options.width === undefined || options.height === undefined ? fitBackgroundSize(await personWorkArea(base), options.reserveWidthFraction ?? 0) : undefined;
+  const width = options.width ?? fitted!.width;
+  const height = options.height ?? fitted!.height;
+  let started: { child: ChildProcess; number: number; holder?: ChildProcess } | undefined;
+  let lastReason = "No free display number between :90 and :119.";
+  for (let number = options.firstDisplay ?? 90; number < 120 && started === undefined; number += 1) {
+    if (claimedDisplays.has(number) || displayInUse(number)) continue;
+    // Claimed before anything awaits, so sessions starting at the same moment in one process take different numbers.
+    claimedDisplays.add(number);
+    const attempt = await launchXephyr(executable, number, width, height, base, options);
+    if (attempt.ok) { started = { child: attempt.child, number, ...(attempt.holder === undefined ? {} : { holder: attempt.holder }) }; break; }
+    claimedDisplays.delete(number);
+    lastReason = attempt.reason;
+    if (!attempt.retry) return { ok: false, reason: attempt.reason };
   }
+  if (started === undefined) return { ok: false, reason: lastReason };
+  const { child, number, holder } = started;
+  const display = `:${number}`;
+  let exited = false;
+  // Set once the private bus runs: a display that dies takes its bus and AT-SPI launcher with it at once, instead of
+  // leaving them until the session's next call (an idle session kept them for hours).
+  let stopBus: (() => Promise<void>) | undefined;
+  child.once("exit", () => { exited = true; claimedDisplays.delete(number); holder?.kill("SIGTERM"); void stopBus?.().catch(() => undefined); });
   const stop = (): Promise<void> => new Promise((resolve) => {
     if (exited) { resolve(); return; }
     const timer = setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3_000);
@@ -88,13 +120,111 @@ export async function startBackgroundDisplay(options: BackgroundDisplayOptions =
   if (xsetroot !== undefined) await run(xsetroot, ["-solid", "#3c3f41"], env);
   const a11y = options.accessibility === false ? undefined : await startBackgroundAccessibility(display, env);
   if (a11y !== undefined) {
+    stopBus = a11y.stop;
+    if (exited) void a11y.stop().catch(() => undefined);
     // Apps there also get the private bus as their session bus. Single-instance apps (GNOME apps, Firefox) look for
     // a running copy on the session bus and hand the start to it, which would open the window on the person's
     // screen (or a display that is gone); on their own bus they start fresh on the background display.
     Object.assign(env, a11yEnvironment(a11y.address), { DBUS_SESSION_BUS_ADDRESS: a11y.busAddress });
   }
   const stopAll = async (): Promise<void> => { await a11y?.stop(); await stop(); };
-  return { ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined, hostOrigin: () => hostWindowOrigin(child.pid, width, height, base) };
+  const holderPid = holder?.pid;
+  return {
+    ok: true, display, env, stop: stopAll, accessibility: a11y !== undefined, alive: () => !exited, width, height,
+    hostOrigin: () => hostWindowOrigin(display, width, height, base),
+    showHost: () => holderPid === undefined ? showHostWindow(display, base) : signalHostWindow(holderPid, display, true, base),
+    hideHost: () => holderPid === undefined ? hideHostWindow(display, base) : signalHostWindow(holderPid, display, false, base),
+    ...(holderPid === undefined ? {} : { hostWindowPid: holderPid })
+  };
+}
+
+/** Display numbers this process is starting or running; a check of the X lock files alone races between sessions. */
+const claimedDisplays = new Set<number>();
+
+const HOST_WINDOW_SCRIPT = fileURLToPath(new URL("../runtime/host_window.py", import.meta.url));
+
+/** The pid in /tmp/.X<n>-lock: the X server that really owns display n. */
+function lockOwner(number: number): number | undefined {
+  try {
+    const pid = Number(readFileSync(`/tmp/.X${number}-lock`, "utf8").trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Starts the unmapped holder window and reads its id; undefined when it cannot (then Xephyr gets its own window). */
+function startHolder(width: number, height: number, title: string, env: NodeJS.ProcessEnv): Promise<{ child: ChildProcess; id: string } | undefined> {
+  const python = findOnPath("python3", env);
+  if (python === undefined || !existsSync(HOST_WINDOW_SCRIPT)) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const child = spawn(python, [HOST_WINDOW_SCRIPT, String(width), String(height), title], { stdio: ["ignore", "pipe", "ignore"], env });
+    let text = "";
+    const done = (value: { child: ChildProcess; id: string } | undefined): void => { clearTimeout(timer); child.stdout?.removeAllListeners("data"); resolve(value); };
+    const timer = setTimeout(() => { child.kill("SIGTERM"); done(undefined); }, 4_000);
+    child.once("error", () => done(undefined));
+    child.once("exit", () => done(undefined));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+      const line = text.split("\n")[0]?.trim() ?? "";
+      if (text.includes("\n")) done(/^\d+$/.test(line) ? { child, id: line } : (child.kill("SIGTERM"), undefined));
+    });
+  });
+}
+
+type Launch = { ok: true; child: ChildProcess; holder?: ChildProcess } | { ok: false; reason: string; retry: boolean };
+
+/**
+ * Starts Xephyr on one display number and proves the display is its own: the lock file must name this Xephyr's pid.
+ * Another server that won the number makes this one exit, and the caller tries the next number.
+ */
+async function launchXephyr(executable: string, number: number, width: number, height: number, base: NodeJS.ProcessEnv, options: BackgroundDisplayOptions): Promise<Launch> {
+  const display = `:${number}`;
+  const holder = options.hidden === true ? await startHolder(width, height, hostWindowTitle(display), base) : undefined;
+  const placement = holder === undefined ? ["-title", hostWindowTitle(display)] : ["-parent", holder.id];
+  // -parent must come before -screen: the other way round Xephyr also makes its own top-level window
+  // ("Xephyr on :N.0"), which the window manager shows on the person's screen next to the holder.
+  const child: ChildProcess = spawn(executable, [display, ...placement, "-screen", `${width}x${height}`, "-no-host-grab", "-noreset", "-nolisten", "tcp"], { stdio: "ignore", env: base });
+  let exited = false;
+  child.once("exit", () => { exited = true; });
+  child.once("error", () => { exited = true; });
+  const deadline = Date.now() + (options.startupTimeoutMs ?? 8_000);
+  for (;;) {
+    if (!exited && existsSync(`/tmp/.X11-unix/X${number}`) && lockOwner(number) === child.pid) {
+      // Settled: still running a moment later, so it did not lose the number after writing the lock.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (!exited) return { ok: true, child, ...(holder === undefined ? {} : { holder: holder.child }) };
+    }
+    if (exited || Date.now() > deadline) {
+      if (!exited) child.kill("SIGTERM");
+      holder?.child.kill("SIGTERM");
+      const taken = lockOwner(number) !== undefined && lockOwner(number) !== child.pid;
+      return { ok: false, reason: exited ? "Xephyr exited during startup." : "Xephyr did not open its display in time.", retry: taken };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/** Maps (show) or unmaps (hide) the holder window of a hidden background display, and checks that it did. */
+export async function signalHostWindow(pid: number, display: string, show: boolean, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  if (!isHostWindowProcess(pid)) return false;
+  try { process.kill(pid, show ? "SIGUSR1" : "SIGUSR2"); } catch { return false; }
+  for (let tries = 0; tries < 15; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const id = await hostWindowId(display, env);
+    const info = id === undefined ? undefined : await run("xwininfo", ["-id", id], env);
+    if (info !== undefined && /Map State:\s*IsViewable/.test(info) === show) return true;
+  }
+  return false;
+}
+
+/** Whether pid is a running host_window.py (so a pid from a record is never signalled blindly). */
+export function isHostWindowProcess(pid: number): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").some((part) => part.endsWith("host_window.py"));
+  } catch {
+    return false;
+  }
 }
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
@@ -103,25 +233,62 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<s
   });
 }
 
+/** The title of a background display's own window on the person's screen; it names the display. */
+export function hostWindowTitle(display: string): string {
+  return `Osseo background desktop ${display}`;
+}
+
+/** The background display's own window on the person's screen (found by its title), or undefined. */
+export async function hostWindowId(display: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const title = hostWindowTitle(display).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = await run("xdotool", ["search", "--name", `^${title}$`], env);
+  return found?.split("\n").map((line) => line.trim()).find((line) => /^\d+$/.test(line));
+}
+
+async function hostWindowState(id: string, env: NodeJS.ProcessEnv): Promise<string> {
+  return (await run("xprop", ["-id", id, "_NET_WM_STATE"], env)) ?? "";
+}
+
+/**
+ * Hides a background display's window: minimized, then kept out of the dock, the window list and Alt+Tab (GNOME
+ * refuses to minimize a window already marked that way, so the order matters). The display keeps running and is
+ * still pictured; only its window leaves the person's screen. True when it is hidden.
+ */
+export async function hideHostWindow(display: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const id = await hostWindowId(display, env);
+  if (id === undefined) return false;
+  await run("xdotool", ["windowminimize", id], env);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await run("wmctrl", ["-i", "-r", id, "-b", "add,skip_taskbar,skip_pager"], env);
+  return (await hostWindowState(id, env)).includes("_NET_WM_STATE_HIDDEN");
+}
+
+/** Brings a background display's window back in front of the person, so they can use that desktop themselves. */
+export async function showHostWindow(display: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const id = await hostWindowId(display, env);
+  if (id === undefined) return false;
+  await run("wmctrl", ["-i", "-r", id, "-b", "remove,skip_taskbar,skip_pager"], env);
+  await run("wmctrl", ["-i", "-a", id], env);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  return !(await hostWindowState(id, env)).includes("_NET_WM_STATE_HIDDEN");
+}
+
 /**
  * Where the nested display's picture sits on the person's screen: the top-left corner of Xephyr's own window
- * (the one exactly the display's size) on the person's display. Undefined when it is minimized or not found.
+ * (the one exactly the display's size) on the person's display. Undefined when it is hidden or not found.
  * Guide marks for the background display are drawn there, so they land over the right control.
  */
-export async function hostWindowOrigin(pid: number | undefined, width: number, height: number, env: NodeJS.ProcessEnv): Promise<{ x: number; y: number } | undefined> {
-  if (pid === undefined) return undefined;
-  const ids = (await run("xdotool", ["search", "--pid", String(pid)], env))?.split("\n").map((line) => line.trim()).filter((line) => /^\d+$/.test(line)) ?? [];
-  for (const id of ids) {
-    const info = await run("xwininfo", ["-id", id], env);
-    if (info === undefined || !/Map State:\s*IsViewable/.test(info)) continue;
-    const value = (label: string): number | undefined => { const match = new RegExp(`${label}:\\s*(-?\\d+)`).exec(info); return match === null ? undefined : Number(match[1]); };
-    if (value("Width") === width && value("Height") === height) {
-      const x = value("Absolute upper-left X");
-      const y = value("Absolute upper-left Y");
-      if (x !== undefined && y !== undefined) return { x, y };
-    }
-  }
-  return undefined;
+export async function hostWindowOrigin(display: string, width: number, height: number, env: NodeJS.ProcessEnv): Promise<{ x: number; y: number } | undefined> {
+  const id = await hostWindowId(display, env);
+  if (id === undefined || (await hostWindowState(id, env)).includes("_NET_WM_STATE_HIDDEN")) return undefined;
+  const info = await run("xwininfo", ["-id", id], env);
+  if (info === undefined || !/Map State:\s*IsViewable/.test(info)) return undefined;
+  const value = (label: string): number | undefined => { const match = new RegExp(`${label}:\\s*(-?\\d+)`).exec(info); return match === null ? undefined : Number(match[1]); };
+  // GNOME may give a restored window a little more room than the display; the picture still starts top-left.
+  if ((value("Width") ?? 0) < width || (value("Height") ?? 0) < height) return undefined;
+  const x = value("Absolute upper-left X");
+  const y = value("Absolute upper-left Y");
+  return x === undefined || y === undefined ? undefined : { x, y };
 }
 
 /*
@@ -190,6 +357,12 @@ function writePrivateBusConfig(directory: string, env: NodeJS.ProcessEnv): strin
   return file;
 }
 
+/** The environment without an AT-SPI bus address; exported for tests. */
+export function withoutAccessibilityBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { AT_SPI_BUS_ADDRESS: _ignored, ...rest } = env;
+  return rest;
+}
+
 export async function startBackgroundAccessibility(display: string, env: NodeJS.ProcessEnv): Promise<{ address: string; busAddress: string; stop: () => Promise<void> } | undefined> {
   const launcher = LAUNCHERS.find((candidate) => { try { accessSync(candidate, constants.X_OK); return true; } catch { return false; } });
   const daemon = findOnPath("dbus-daemon", env);
@@ -199,6 +372,10 @@ export async function startBackgroundAccessibility(display: string, env: NodeJS.
   try { directory = mkdtempSync(path.join(os.tmpdir(), "osseo-a11y-")); } catch { return undefined; }
   const busAddress = `unix:path=${path.join(directory, "bus")}`;
   const configFile = writePrivateBusConfig(directory, env);
+  // An AT_SPI_BUS_ADDRESS inherited from the person's session (or an outer display) is passed by the launcher's bus
+  // to the registry it starts, which then joined that other bus: this display had no registry and every
+  // accessibility query timed out. The launcher must start from a clean slate.
+  env = withoutAccessibilityBus(env);
   const children: ChildProcess[] = [];
   const stop = async (): Promise<void> => {
     for (const child of children.reverse()) {

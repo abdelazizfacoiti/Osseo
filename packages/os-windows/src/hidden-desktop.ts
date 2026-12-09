@@ -29,7 +29,7 @@ interface Api {
   IsWindowVisible: Fn; IsWindow: Fn; GetWindowRect: Fn; GetWindowTextLengthW: Fn; GetWindowTextW: Fn; GetClassNameW: Fn;
   GetWindowThreadProcessId: Fn; AttachThreadInput: Fn; GetKeyboardState: Fn; SetKeyboardState: Fn; SendMessageTimeoutW: Fn; GetCurrentThreadId: Fn; ChildWindowFromPointEx: Fn; EnumChildWindows: Fn; GetAncestor: Fn; GetGUIThreadInfo: Fn; PostMessageW: Fn;
   GetDC: Fn; ReleaseDC: Fn; PrintWindow: Fn; CreateCompatibleDC: Fn; CreateCompatibleBitmap: Fn; SelectObject: Fn;
-  GetDIBits: Fn; DeleteObject: Fn; DeleteDC: Fn; GetSystemMetrics: Fn; SetThreadDesktop: Fn; GetThreadDesktop: Fn;
+  GetDIBits: Fn; DeleteObject: Fn; DeleteDC: Fn; GetSystemMetrics: Fn; SetThreadDesktop: Fn; GetThreadDesktop: Fn; ShowWindow: Fn; IsZoomed: Fn; IsIconic: Fn; SetWindowPos: Fn;
 }
 
 let loaded: Api | undefined;
@@ -86,7 +86,11 @@ function load(): Api {
     DeleteDC: g.func("bool __stdcall DeleteDC(intptr dc)"),
     GetSystemMetrics: u.func("int __stdcall GetSystemMetrics(int index)"),
     SetThreadDesktop: u.func("bool __stdcall SetThreadDesktop(intptr desktop)"),
-    GetThreadDesktop: u.func("intptr __stdcall GetThreadDesktop(uint32 thread)")
+    GetThreadDesktop: u.func("intptr __stdcall GetThreadDesktop(uint32 thread)"),
+    ShowWindow: u.func("bool __stdcall ShowWindow(intptr hwnd, int cmd)"),
+    IsZoomed: u.func("bool __stdcall IsZoomed(intptr hwnd)"),
+    IsIconic: u.func("bool __stdcall IsIconic(intptr hwnd)"),
+    SetWindowPos: u.func("bool __stdcall SetWindowPos(intptr hwnd, intptr after, int x, int y, int w, int h, uint32 flags)")
   };
   return loaded;
 }
@@ -176,7 +180,7 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
       const saved = Buffer.alloc(256);
       api.GetKeyboardState(saved);
       const state = Buffer.from(saved);
-      const SIDE: Record<number, number> = { 0x10: 0xa0, 0x11: 0xa2, 0x12: 0xa4 };
+      const SIDE: Record<number, number> = { 0x10: 0xa0, 0x11: 0xa2, 0x12: 0xa4, 0x5b: 0x5b };
       for (const vk of modifiers) { state[vk] = 0x80; state[SIDE[vk]!] = 0x80; }
       const alt = modifiers.includes(0x12) && !modifiers.includes(0x11);
       const down = alt ? 0x0104 : 0x0100;
@@ -200,6 +204,27 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
     } finally {
       if (attached) api.AttachThreadInput(me, other, false);
       api.SetThreadDesktop(own);
+    }
+  };
+
+  /** Win+Up/Down/Left/Right, Win+D and Win+M on the hidden desktop's windows; undefined for other keys. */
+  const windowShortcut = (keys: number[]): { sent: number; window: string } | undefined => {
+    if (keys.length !== 1) return undefined;
+    const key = keys[0]!;
+    if (key === 0x44 || key === 0x4d) {
+      for (const hwnd of windows()) api.ShowWindow(hwnd, 6);
+      return { sent: 1, window: "all minimized" };
+    }
+    const top = activeWindow();
+    if (top === 0) return undefined;
+    const width = Number(api.GetSystemMetrics(0));
+    const height = Number(api.GetSystemMetrics(1));
+    switch (key) {
+      case 0x26: api.ShowWindow(top, api.IsIconic(top) === true ? 9 : 3); return { sent: 1, window: "maximized" };
+      case 0x28: api.ShowWindow(top, api.IsZoomed(top) === true ? 9 : 6); return { sent: 1, window: "restored or minimized" };
+      case 0x25: api.ShowWindow(top, 9); api.SetWindowPos(top, 0, 0, 0, Math.floor(width / 2), height, 0x0004 | 0x0040); return { sent: 1, window: "left half" };
+      case 0x27: api.ShowWindow(top, 9); api.SetWindowPos(top, 0, Math.floor(width / 2), 0, width - Math.floor(width / 2), height, 0x0004 | 0x0040); return { sent: 1, window: "right half" };
+      default: return undefined;
     }
   };
 
@@ -397,9 +422,17 @@ export function createHiddenDesktop(options: { name?: string; open?: boolean } =
           return { sent: 1 };
         }
         const repeat = Math.max(1, Math.min(50, num(p, "repeat", 1)));
-        const modifiers = vks.filter((vk) => vk === 0x10 || vk === 0x11 || vk === 0x12);
+        const modifiers = vks.filter((vk) => vk === 0x10 || vk === 0x11 || vk === 0x12 || vk === 0x5b);
         const keys = vks.filter((vk) => vk !== 0x10 && vk !== 0x11 && vk !== 0x12 && vk !== 0x5b);
-        if (vks.includes(0x5b)) fail("background_shortcut_unsupported", "Windows-key shortcuts belong to the person's own desktop and are not sent to the background desktop.");
+        if (vks.includes(0x5b)) {
+          // The hidden desktop has no Start menu or taskbar. The window shortcuts act on its windows directly, as the
+          // shell does on the person's screen; any other Windows-key combination goes to the app with the key held.
+          const handled = windowShortcut(keys);
+          if (handled !== undefined) return handled;
+          if (keys.length === 0) return { sent: 0, note: "The background desktop has no Start menu." };
+          if (pressWithModifiers(focusTarget(), modifiers, keys, Math.max(1, Math.min(50, num(p, "repeat", 1))))) return { sent: 1 };
+          fail("background_shortcut_unsupported", "Windows did not let Osseo hold the Windows key for that app.");
+        }
         if (modifiers.length > 0 && keys.length > 0 && pressWithModifiers(target, modifiers, keys, repeat)) return { sent: repeat };
         if (modifiers.length > 0 && keys.length > 0) {
           // A posted key carries no Ctrl, Alt or Shift, and a thread on the hidden desktop cannot share keyboard state

@@ -27,7 +27,9 @@ and need `--apply`.
 | `osseo policy list \| add \| remove` | Your approval rules (`~/.osseo/policy.toml`). |
 | `osseo shortcut install [--binding <keys>] [--apply]` | GNOME keyboard shortcut for Stop (default Ctrl+Shift+Alt+Esc). |
 | `osseo tray start \| stop \| status` | Tray icon with the state and Stop, Pause, Resume. |
-| `osseo viewer start \| stop \| status` | Live view of the background display with Pause, Resume and Stop. |
+| `osseo panel [open] \| status \| stop` | Control panel in your browser: running agents (pause, stop, move to the background), waiting approvals, settings, rules and recent failures. Its Tools section runs the day-to-day commands too. |
+| `osseo placement [foreground \| background]` | Show or set where new sessions start. |
+| `osseo viewer start \| stop \| status` | One window showing every agent working in the background, with Pause, Resume and Stop. |
 | `osseo host status \| start \| stop \| restart` | The per-user host that all sessions share. |
 
 ## After a run
@@ -39,6 +41,7 @@ and need `--apply`.
 | `osseo workflow list \| show \| run \| delete` | Saved, parameterised plans (`--param k=v`). |
 | `osseo schedule list \| add \| remove` | Run a workflow daily, on weekdays or every N minutes. |
 | `osseo task watch <id> [--follow]` / `task export <id>` | Follow a task, or export a redacted report. |
+| `osseo audit [summary \| export --out <file>]` | What agents did, from the redacted audit log; CSV or JSON lines, `--since 7d`. |
 | `osseo failures [summary \| show \| clear]` | Unexpected tool failures, grouped. |
 | `osseo overlay status \| hide` | Whether the panel and cards show; hide them. |
 

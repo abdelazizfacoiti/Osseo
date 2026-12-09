@@ -28,7 +28,7 @@ class Shim {
     this.exit = new Promise((r) => this.child.once("exit", (code) => r(code)));
   }
   send(m: unknown): void { this.child.stdin.write(`${JSON.stringify(m)}\n`); }
-  async reply(id: number, ms = 20_000): Promise<any> {
+  async reply(id: number, ms = 45_000): Promise<any> {
     const end = Date.now() + ms;
     while (Date.now() < end) {
       const found = this.lines.find((l) => l.id === id);

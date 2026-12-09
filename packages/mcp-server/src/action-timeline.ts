@@ -27,6 +27,8 @@ export interface ActionTimelineOptions {
   /** Clock label for entries; injectable so tests do not depend on the local timezone. */
   clock?: (epochMs: number) => string;
   readAlerts?: () => Promise<TimelineAlertState>;
+  /** True while the session works in the background: the panel shows nothing then. */
+  quiet?: () => boolean;
 }
 
 interface Entry {
@@ -92,7 +94,7 @@ export function describeAction(tool: string, rawInput: unknown): string {
     }
     case "window.focus": return `Focus ${text(record(input.target).appName, 40) ?? text(input.appName, 40) ?? "window"}`;
     case "window.list": return "List windows";
-    case "app.open": return `Open app ${text(input.appName, 40) ?? ""}`;
+    case "app.open": return `Open ${text(input.appName, 40) ?? "app"}`;
     case "app.open_url": return `Open ${hostOf(input.url) ?? "URL"}${input.browser === undefined ? "" : ` in ${String(input.browser).slice(0, 20)}`}`;
     case "shell.run": return `Run ${basename(input.command)?.split(/\s+/)[0] ?? "command"}`;
     case "file.write": return `Write ${basename(input.path) ?? "file"}`;
@@ -100,7 +102,7 @@ export function describeAction(tool: string, rawInput: unknown): string {
     case "file.copy": case "file.move": return `${tool === "file.copy" ? "Copy" : "Move"} ${basename(input.source) ?? "file"}`;
     case "file.delete": return `Delete ${basename(input.path) ?? "file"}`;
     case "computer.wait": return `Wait ${typeof input.ms === "number" ? `${(input.ms / 1000).toFixed(1)}s` : ""}`;
-    case "computer.wait_for": return "Wait for screen state";
+    case "computer.wait_for": return input.titleMatches !== undefined ? "Wait for a window" : input.text !== undefined ? "Wait for text" : "Wait for the screen";
     case "computer.run_steps": return `Plan · ${Array.isArray(input.steps) ? input.steps.length : 0} steps`;
     case "vision.find_text_on_screen": return "Read screen text";
     case "browser.open": return `Open browser${hostOf(input.url) === undefined ? "" : ` · ${hostOf(input.url)}`}`;
@@ -111,8 +113,21 @@ export function describeAction(tool: string, rawInput: unknown): string {
     case "browser.close": return "Close browser";
     case "ui.tree": return `Read UI${app === undefined ? "" : ` of ${app}`}`;
     case "ui.find": return `Find "${text(input.query, 30) ?? ""}"${where}`;
-    case "ui.activate": return `Press ${text(input.query, 30) === undefined ? "element" : `"${text(input.query, 30)}"`}${where}`;
+    case "ui.activate": return `Press ${text(input.query, 30) === undefined ? "control" : `"${text(input.query, 30)}"`}${where}`;
     case "ui.set_text": return `Fill ${typeof input.value === "string" ? input.value.length : 0} chars${where}`;
+    // The numbered tools, named in words (their nested desktop call usually shows instead).
+    case "see": return "Look at the screen";
+    case "screen.read": return "Read the screen";
+    case "open": return input.url !== undefined ? `Open ${hostOf(input.url) ?? "a page"}` : `Open ${text(input.app, 40) ?? "app"}`;
+    case "windows": return input.focus !== undefined ? "Switch window" : "List windows";
+    case "wait": return input.window !== undefined ? "Wait for a window" : input.text !== undefined ? "Wait for text" : "Wait";
+    case "click": return typeof input.n === "number" ? `Click #${input.n}` : `Click${point(input)}`;
+    case "type": return `Type ${typeof input.text === "string" ? input.text.length : 0} chars`;
+    case "key": return "Press keys";
+    case "scroll": return `Scroll ${text(input.direction, 10) ?? ""}`.trim();
+    case "drag": return "Drag";
+    case "ask": return "Ask the person";
+    case "steps": return `Plan · ${Array.isArray(input.steps) ? input.steps.length : 0} steps`;
     default: return tool.slice(0, 60);
   }
 }
@@ -137,6 +152,7 @@ export class ActionTimeline {
   readonly #now: () => number;
   readonly #clock: (epochMs: number) => string;
   readonly #readAlerts: (() => Promise<TimelineAlertState>) | undefined;
+  readonly #quiet: () => boolean;
   readonly #entries: Entry[] = [];
   #sequence = 0;
   #started = false;
@@ -157,6 +173,7 @@ export class ActionTimeline {
     this.#now = options.now ?? Date.now;
     this.#clock = options.clock ?? defaultClock;
     this.#readAlerts = options.readAlerts;
+    this.#quiet = options.quiet ?? (() => false);
     this.#idleHideMs = options.idleHideMs ?? 0;
     this.#reopenAfterMs = options.reopenAfterMs ?? 60_000;
     this.#alertTimer = setInterval(() => { void this.#tick(); }, options.alertPollMs ?? 1_000);
@@ -265,6 +282,8 @@ export class ActionTimeline {
     if (this.#disposed) return;
     await this.#pollClose();
     await this.#refreshAlerts();
+    // The session moved to the background with the panel up: take it down (and give the dock space back).
+    if (this.#started && this.#quiet()) await this.#render();
     await this.#hideWhenIdle();
   }
 
@@ -317,9 +336,18 @@ export class ActionTimeline {
   async #render(): Promise<void> {
     this.#renderQueue = this.#renderQueue.catch(() => undefined).then(async () => {
       if (this.#disposed || this.#dismissedByUser) return;
-      // Nothing to show yet and nobody waiting: do not claim dock space for an empty card.
+      // Nothing to show and nobody waiting, or the session works in the background (its work is not on this screen):
+      // no card, and a card already up goes away, so the reserved dock space is given back. A stale "Waiting for
+      // you" stayed up after the wait ended and kept 18% of the screen.
       const alerts = this.#alerts;
-      if (this.#entries.length === 0 && alerts.attention === undefined && !alerts.stopped && !alerts.paused) return;
+      const empty = this.#entries.length === 0 && alerts.attention === undefined && !alerts.stopped && !alerts.paused;
+      if (empty || this.#quiet()) {
+        if (this.#started) {
+          this.#started = false;
+          await this.#manager.dismiss(this.#widgetId).catch(() => undefined);
+        }
+        return;
+      }
       const widget = this.widget();
       const result = this.#started ? await this.#manager.updateWidget(widget) : await this.#manager.showWidget(widget);
       if (result.ok) {
