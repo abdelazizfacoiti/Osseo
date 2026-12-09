@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Osseo: let AI agents use your computer, safely</title>
+<meta name="description" content="Osseo is an open-source local MCP server. Your AI agent works on your computer, you see every step and can stop it.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1.5' y='1.5' width='13' height='13' rx='3' fill='none' stroke='%234f8cff' stroke-width='3'/%3E%3C/svg%3E">
+<style>
+:root { --bg:#fbfbfd; --panel:#fff; --ink:#14161a; --soft:#565d68; --line:#e3e5ea; --blue:#2563eb; --code:#f3f4f7; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0e1013; --panel:#15181d; --ink:#eceef2; --soft:#a2a9b5; --line:#262b33; --blue:#6ea0ff; --code:#1b1f26; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main, header, footer { max-width:880px; margin:0 auto; padding:0 20px; }
+header { display:flex; justify-content:space-between; align-items:center; padding-top:22px; }
+header strong { font-size:19px; }
+a { color:var(--blue); }
+nav a { margin-left:18px; text-decoration:none; }
+h1 { font-size:clamp(30px,6vw,52px); line-height:1.12; letter-spacing:-.02em; margin:64px 0 16px; }
+h2 { font-size:25px; margin:60px 0 14px; letter-spacing:-.01em; }
+.lead { font-size:20px; color:var(--soft); max-width:660px; margin:0 0 26px; }
+.button { display:inline-block; padding:11px 20px; border-radius:8px; text-decoration:none; border:1px solid var(--line); margin:0 10px 10px 0; color:var(--ink); }
+.button.main { background:var(--blue); border-color:var(--blue); color:#fff; }
+img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:10px; }
+figure { margin:34px 0 0; }
+figcaption { color:var(--soft); font-size:14px; margin-top:8px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; padding:0; list-style:none; margin:0; }
+.grid li { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+.grid b { display:block; margin-bottom:4px; }
+.grid span { color:var(--soft); font-size:15px; }
+pre { background:var(--code); border-radius:10px; padding:16px 18px; overflow-x:auto; font-size:14px; line-height:1.7; }
+code { font-family:ui-monospace, "SF Mono", Consolas, monospace; }
+table { border-collapse:collapse; width:100%; font-size:15px; }
+td { border-top:1px solid var(--line); padding:9px 8px 9px 0; vertical-align:top; }
+.dot { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:8px; }
+footer { color:var(--soft); font-size:14px; border-top:1px solid var(--line); margin-top:70px; padding-top:20px; padding-bottom:40px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Osseo</strong>
+  <nav>
+    <a href="#install">Install</a>
+    <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/docs/INDEX.md">Docs</a>
+    <a href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <h1>Let any AI agent use your computer, while you see every step and can stop it.</h1>
+  <p class="lead">Osseo is an open-source local MCP server. Connect Claude Code, Codex, Cursor, Copilot or OpenCode, and the agent can open apps, click, type, read files, run commands and drive a browser. Anything risky waits for you.</p>
+  <a class="button main" href="#install">Install on Linux</a>
+  <a class="button" href="https://github.com/user-attachments/assets/96a10897-2c56-46b3-930a-32d65f3acf75">Watch the demo</a>
+
+  <figure>
+    <img src="images/frame-4-approval.jpg" alt="Osseo asking before a delete: amber screen edge and a card with Approve, Always allow here and Deny">
+    <figcaption>Before a delete, Osseo stops and asks.</figcaption>
+  </figure>
+
+  <h2>You stay in charge</h2>
+  <ul class="grid">
+    <li><b>Asks first</b><span>Sends, uploads, deletes, payments and private-data reads need your approval of the exact action.</span></li>
+    <li><b>Stop that works</b><span>Pause and Stop are always on screen, and the agent cannot press them.</span></li>
+    <li><b>Hands off secrets</b><span>Password, one-time-code and card fields are refused. Credential and security apps are blocked.</span></li>
+    <li><b>A record of it all</b><span>Every call goes to a redacted audit log. Screenshots and typed text are never logged.</span></li>
+    <li><b>Your rules</b><span>Decide per app and site what is allowed, asked or refused, in one policy file.</span></li>
+    <li><b>Teaches too</b><span>For apps the agent must not drive, it shows you where to click instead.</span></li>
+  </ul>
+
+  <h2>Built to be accurate</h2>
+  <ul class="grid">
+    <li><b>Acts by number</b><span>The agent sees <code>[1] button "Save"</code> and clicks 1, not a guessed pixel.</span></li>
+    <li><b>Checks its work</b><span>Typed values are read back, and every action reports whether the screen changed.</span></li>
+    <li><b>Best route first</b><span>Browser pages and accessibility trees come before screenshots and pixel clicks.</span></li>
+  </ul>
+
+  <h2>Read the screen edge</h2>
+  <table>
+    <tr><td><span class="dot" style="background:#3b82f6"></span>Blue</td><td>An action is running</td></tr>
+    <tr><td><span class="dot" style="background:#22c55e"></span>Green</td><td>Done</td></tr>
+    <tr><td><span class="dot" style="background:#f59e0b"></span>Amber</td><td>Waiting for your approval, or paused</td></tr>
+    <tr><td><span class="dot" style="background:#ef4444"></span>Red</td><td>An action failed</td></tr>
+  </table>
+  <figure>
+    <img src="images/frame-2-running.jpg" alt="Blue screen edge and a ring over the link about to be clicked" loading="lazy">
+    <figcaption>A ring shows where the agent is about to click.</figcaption>
+  </figure>
+
+  <h2 id="install">Install</h2>
+  <p>Linux x86_64 with X11 (or Wayland through XWayland) and Node 20+.</p>
+<pre><code>git clone https://github.com/abdelazizfacoiti/Osseo.git
+cd Osseo
+npm ci &amp;&amp; npm run build &amp;&amp; npm run release:build
+OSSEO_ARCHIVE="$PWD/release/osseo-linux-x64.tar.gz" sh scripts/install.sh
+osseo setup guide</code></pre>
+  <p><code>setup guide</code> checks your desktop packages, runs a self-test and prints the command that connects each agent client. Windows support is in progress; macOS is not started.</p>
+</main>
+
+<footer>
+  Early software with a single maintainer; tool names and configuration may change. Apache-2.0.<br>
+  Osseo is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
+  Product names are trademarks of their owners and are used only to say which clients it works with.
+</footer>
+</body>
+</html>
