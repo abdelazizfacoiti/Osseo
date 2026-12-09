@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>How to use Osseo</title>
 <meta name="description" content="Install Osseo, connect your agent, approve and stop actions, work in the background, and fix problems.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1.5' y='1.5' width='13' height='13' rx='3' fill='none' stroke='%234f8cff' stroke-width='3'/%3E%3C/svg%3E">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.5' y='2.5' width='19' height='19' rx='6' fill='none' stroke='%237c9cff' stroke-width='3'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%237c9cff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <a class="brand" href="index.html">Osseo</a>
-  <nav><a href="index.html">Overview</a><a href="guide.html" aria-current="page">How to use</a><a href="reference.html">Reference</a><a href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a></nav>
-</header>
-<main>
-<nav class="toc" aria-label="On this page"><a href="#install">Install</a><a href="#setup">First run</a><a href="#connect">Connect</a><a href="#first">First task</a><a href="#screen">On screen</a><a href="#approve">Approvals</a><a href="#stop">Stop</a><a href="#rules">Rules</a><a href="#browser">Browser</a><a href="#background">Background</a><a href="#guide">Guide mode</a><a href="#repeat">Tasks and workflows</a><a href="#review">Review</a><a href="#update">Update</a><a href="#help">Problems</a></nav>
-<h1>How to use Osseo</h1>
+<header><div class="bar">
+  <a class="brand" href="index.html"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="6"/><circle cx="12" cy="12" r="3.2"/></svg>Osseo</a>
+  <nav><a href="index.html">Overview</a><a href="guide.html" aria-current="page">How to use</a><a href="reference.html">Reference</a><a class="gh" href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a></nav>
+</div></header>
+<div class="docs"><aside><nav class="toc" aria-label="On this page"><a href="#install">Install</a><a href="#setup">First run</a><a href="#connect">Connect</a><a href="#first">First task</a><a href="#screen">On screen</a><a href="#approve">Approvals</a><a href="#stop">Stop</a><a href="#rules">Rules</a><a href="#browser">Browser</a><a href="#background">Background</a><a href="#guide">Guide mode</a><a href="#repeat">Tasks and workflows</a><a href="#review">Review</a><a href="#update">Update</a><a href="#help">Problems</a></nav></aside><main class="prose"><h1>How to use Osseo</h1>
 
 <h2 id="install">1. Install</h2>
 <h3>Linux</h3>
@@ -126,13 +125,12 @@ osseo uninstall --yes              # keeps your data; --remove-data deletes it</
 
 <h2 id="help">If something is wrong</h2>
 <div class="scroll"><table><thead><tr><th>Problem</th><th>Do this</th></tr></thead><tbody><tr><td>Not sure what works</td><td><code>osseo doctor</code>, then <code>osseo selftest</code></td></tr><tr><td>No panel or cards</td><td><code>osseo overlay status</code>, then <code>osseo host stop</code> and reconnect</td></tr><tr><td>The agent will not act</td><td><code>osseo agent status</code>: it may be stopped, paused or waiting for you</td></tr><tr><td>Something keeps failing</td><td><code>osseo failures</code></td></tr><tr><td>Your client blocks Osseo calls</td><td>Allow Osseo's tools in the client (see Connect above)</td></tr></tbody></table></div>
-<p>Still stuck? <a href="https://github.com/abdelazizfacoiti/Osseo/issues">Open an issue</a>. Security problems: see <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/SECURITY.md">SECURITY.md</a>.</p>
-</main>
-<footer>
-  Early software with a single maintainer; tool names and configuration may change. Apache-2.0.
-  Items marked <span class="tag">Next release</span> are built and being tested; they are not in the current download.<br>
-  Osseo is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
-  Product names are trademarks of their owners and are used only to say which clients it works with.
-</footer>
+<p>Still stuck? <a href="https://github.com/abdelazizfacoiti/Osseo/issues">Open an issue</a>. Security problems: see <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/SECURITY.md">SECURITY.md</a>.</p></main></div>
+<footer><div class="bar">
+  <p><b>Osseo</b> · Apache-2.0 · Early software with a single maintainer; tool names and configuration may change.
+  Items marked <span class="tag">Next release</span> are built and being tested; they are not in the current download.</p>
+  <p>An independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
+  Product names are trademarks of their owners and are used only to say which clients it works with.</p>
+</div></footer>
 </body>
 </html>

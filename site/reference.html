@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Osseo reference: tools, commands and settings</title>
 <meta name="description" content="Every Osseo tool, command and common setting.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1.5' y='1.5' width='13' height='13' rx='3' fill='none' stroke='%234f8cff' stroke-width='3'/%3E%3C/svg%3E">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.5' y='2.5' width='19' height='19' rx='6' fill='none' stroke='%237c9cff' stroke-width='3'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%237c9cff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <a class="brand" href="index.html">Osseo</a>
-  <nav><a href="index.html">Overview</a><a href="guide.html">How to use</a><a href="reference.html" aria-current="page">Reference</a><a href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a></nav>
-</header>
-<main>
-<nav class="toc" aria-label="On this page"><a href="#tools">Default tools</a><a href="#all">All tools</a><a href="#commands">Commands</a><a href="#settings">Settings</a></nav>
-<h1>Reference</h1>
+<header><div class="bar">
+  <a class="brand" href="index.html"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="6"/><circle cx="12" cy="12" r="3.2"/></svg>Osseo</a>
+  <nav><a href="index.html">Overview</a><a href="guide.html">How to use</a><a href="reference.html" aria-current="page">Reference</a><a class="gh" href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a></nav>
+</div></header>
+<div class="docs"><aside><nav class="toc" aria-label="On this page"><a href="#tools">Default tools</a><a href="#all">All tools</a><a href="#commands">Commands</a><a href="#settings">Settings</a></nav></aside><main class="prose"><h1>Reference</h1>
 
 <h2 id="tools">Tools your agent gets</h2>
 <p>By default the agent sees 14 tools. The rest stay callable by name; <code>tools.profile: "full"</code> lists them all.</p>
@@ -32,13 +31,12 @@
 <h2 id="settings">Common settings</h2>
 <p>In <code>~/.config/osseo/config.json</code>. All optional.</p>
 <div class="scroll"><table><thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead><tbody><tr><td><code>tools.profile</code></td><td>desktop</td><td>Which tools are listed</td></tr><tr><td><code>approvals.chat</code></td><td>true</td><td>Ask for approval in the agent's chat</td></tr><tr><td><code>attention.sound</code></td><td>true</td><td>Chime while something waits for you</td></tr><tr><td><code>execution.placement</code></td><td>foreground</td><td>Your screen or a background display</td></tr><tr><td><code>execution.yieldToUser</code></td><td>true</td><td>Yield when you use the mouse or keyboard</td></tr><tr><td><code>blockedApps</code></td><td>none</td><td>Apps the agent must never drive</td></tr><tr><td><code>overlay.mode</code></td><td>always</td><td>When cards show: always, on_change, off</td></tr><tr><td><code>overlay.layout</code></td><td>dock</td><td>Side panel, thin rail or floating cards</td></tr><tr><td><code>overlay.dockSide</code></td><td>right</td><td>Which edge the panel uses</td></tr><tr><td><code>overlay.frame</code></td><td>off</td><td>Edge frame; <code>"always"</code> keeps it on</td></tr><tr><td><code>overlay.reducedMotion</code></td><td>false</td><td>No motion</td></tr><tr><td><code>replay.onTaskFinish</code></td><td>false</td><td>Build a replay page when a task ends</td></tr></tbody></table></div>
-<p>More: <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/docs/configuration.md">configuration</a> and <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/docs/safety.md">safety</a>.</p>
-</main>
-<footer>
-  Early software with a single maintainer; tool names and configuration may change. Apache-2.0.
-  Items marked <span class="tag">Next release</span> are built and being tested; they are not in the current download.<br>
-  Osseo is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
-  Product names are trademarks of their owners and are used only to say which clients it works with.
-</footer>
+<p>More: <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/docs/configuration.md">configuration</a> and <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/docs/safety.md">safety</a>.</p></main></div>
+<footer><div class="bar">
+  <p><b>Osseo</b> · Apache-2.0 · Early software with a single maintainer; tool names and configuration may change.
+  Items marked <span class="tag">Next release</span> are built and being tested; they are not in the current download.</p>
+  <p>An independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
+  Product names are trademarks of their owners and are used only to say which clients it works with.</p>
+</div></footer>
 </body>
 </html>
