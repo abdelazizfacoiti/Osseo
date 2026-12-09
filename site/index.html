@@ -5,100 +5,58 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Osseo: let AI agents use your computer, safely</title>
 <meta name="description" content="Osseo is an open-source local MCP server. Your AI agent works on your computer, you see every step and can stop it.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1.5' y='1.5' width='13' height='13' rx='3' fill='none' stroke='%234f8cff' stroke-width='3'/%3E%3C/svg%3E">
-<style>
-:root { --bg:#fbfbfd; --panel:#fff; --ink:#14161a; --soft:#565d68; --line:#e3e5ea; --blue:#2563eb; --code:#f3f4f7; }
-@media (prefers-color-scheme: dark) { :root { --bg:#0e1013; --panel:#15181d; --ink:#eceef2; --soft:#a2a9b5; --line:#262b33; --blue:#6ea0ff; --code:#1b1f26; } }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main, header, footer { max-width:880px; margin:0 auto; padding:0 20px; }
-header { display:flex; justify-content:space-between; align-items:center; padding-top:22px; }
-header strong { font-size:19px; }
-a { color:var(--blue); }
-nav a { margin-left:18px; text-decoration:none; }
-h1 { font-size:clamp(30px,6vw,52px); line-height:1.12; letter-spacing:-.02em; margin:64px 0 16px; }
-h2 { font-size:25px; margin:60px 0 14px; letter-spacing:-.01em; }
-.lead { font-size:20px; color:var(--soft); max-width:660px; margin:0 0 26px; }
-.button { display:inline-block; padding:11px 20px; border-radius:8px; text-decoration:none; border:1px solid var(--line); margin:0 10px 10px 0; color:var(--ink); }
-.button.main { background:var(--blue); border-color:var(--blue); color:#fff; }
-img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:10px; }
-figure { margin:34px 0 0; }
-figcaption { color:var(--soft); font-size:14px; margin-top:8px; }
-.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; padding:0; list-style:none; margin:0; }
-.grid li { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
-.grid b { display:block; margin-bottom:4px; }
-.grid span { color:var(--soft); font-size:15px; }
-pre { background:var(--code); border-radius:10px; padding:16px 18px; overflow-x:auto; font-size:14px; line-height:1.7; }
-code { font-family:ui-monospace, "SF Mono", Consolas, monospace; }
-table { border-collapse:collapse; width:100%; font-size:15px; }
-td { border-top:1px solid var(--line); padding:9px 8px 9px 0; vertical-align:top; }
-.dot { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:8px; }
-footer { color:var(--soft); font-size:14px; border-top:1px solid var(--line); margin-top:70px; padding-top:20px; padding-bottom:40px; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <strong>Osseo</strong>
-  <nav>
-    <a href="#install">Install</a>
-    <a href="https://github.com/abdelazizfacoiti/Osseo/blob/main/docs/INDEX.md">Docs</a>
-    <a href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a>
-  </nav>
+  <a class="brand" href="index.html">Osseo</a>
+  <nav><a href="index.html" aria-current="page">Overview</a><a href="guide.html">How to use</a><a href="reference.html">Reference</a><a href="https://github.com/abdelazizfacoiti/Osseo">GitHub</a></nav>
 </header>
-
 <main>
-  <h1>Let any AI agent use your computer, while you see every step and can stop it.</h1>
-  <p class="lead">Osseo is an open-source local MCP server. Connect Claude Code, Codex, Cursor, Copilot or OpenCode, and the agent can open apps, click, type, read files, run commands and drive a browser. Anything risky waits for you.</p>
-  <a class="button main" href="#install">Install on Linux</a>
-  <a class="button" href="https://github.com/user-attachments/assets/96a10897-2c56-46b3-930a-32d65f3acf75">Watch the demo</a>
 
-  <figure>
-    <img src="images/frame-4-approval.jpg" alt="Osseo asking before a delete: amber screen edge and a card with Approve, Always allow here and Deny">
-    <figcaption>Before a delete, Osseo stops and asks.</figcaption>
-  </figure>
+<h1>Let any AI agent use your computer, while you see every step and can stop it.</h1>
+<p class="lead">Osseo is a free, open-source MCP server that runs on your own machine. Connect Claude Code, Codex, Cursor, Copilot or OpenCode, and the agent can work in your apps, browser, files and terminal. Anything risky waits for you.</p>
+<a class="button main" href="guide.html">Get started</a>
+<a class="button" href="https://github.com/user-attachments/assets/96a10897-2c56-46b3-930a-32d65f3acf75">Watch the demo</a>
+<figure><img src="images/frame-4-approval.jpg" alt="Osseo asking before a delete: amber screen edge and a card with Approve, Always allow here and Deny" loading="lazy"><figcaption>Before a delete, Osseo stops and asks.</figcaption></figure>
 
-  <h2>You stay in charge</h2>
-  <ul class="grid">
-    <li><b>Asks first</b><span>Sends, uploads, deletes, payments and private-data reads need your approval of the exact action.</span></li>
-    <li><b>Stop that works</b><span>Pause and Stop are always on screen, and the agent cannot press them.</span></li>
-    <li><b>Hands off secrets</b><span>Password, one-time-code and card fields are refused. Credential and security apps are blocked.</span></li>
-    <li><b>A record of it all</b><span>Every call goes to a redacted audit log. Screenshots and typed text are never logged.</span></li>
-    <li><b>Your rules</b><span>Decide per app and site what is allowed, asked or refused, in one policy file.</span></li>
-    <li><b>Teaches too</b><span>For apps the agent must not drive, it shows you where to click instead.</span></li>
-  </ul>
+<h2 id="does">What your agent can do</h2>
+<ul class="grid"><li><b>Use any desktop app</b><span>Open apps, click, type, press shortcuts, scroll, drag and move between windows.</span></li><li><b>Browse the web</b><span>Fill forms, pick options, upload files and read pages in its own Chrome profile, never yours.</span></li><li><b>Work with files and commands</b><span>Read, write, search, copy and move files, and run shell commands, with protected paths blocked.</span></li><li><b>Read the screen</b><span>Controls from the accessibility tree, page elements from the browser, or words by OCR.</span></li><li><b>Finish long jobs</b><span>Tasks with a definition of done and a live progress card.</span></li><li><b>Repeat them</b><span>Save steps as workflows and run them on a schedule.</span></li><li><b>Teach you</b><span>For apps it must not drive, it draws boxes showing where you should click.</span></li><li><b>Hand over to you</b><span>Logins, codes, captchas and payments are yours: it asks, waits, then carries on.</span></li></ul>
+<p>For example, you can ask:</p>
+<ul>
+  <li>"Use Osseo to open this page and fill the form with my project details."</li>
+  <li>"Find the largest files in my Downloads folder and tell me what they are."</li>
+  <li>"Show me where to click to export this as PDF."</li>
+</ul>
 
-  <h2>Built to be accurate</h2>
-  <ul class="grid">
-    <li><b>Acts by number</b><span>The agent sees <code>[1] button "Save"</code> and clicks 1, not a guessed pixel.</span></li>
-    <li><b>Checks its work</b><span>Typed values are read back, and every action reports whether the screen changed.</span></li>
-    <li><b>Best route first</b><span>Browser pages and accessibility trees come before screenshots and pixel clicks.</span></li>
-  </ul>
+<h2 id="control">You stay in charge</h2>
+<ul class="grid"><li><b>Asks first</b><span>Sends, uploads, deletes, payments and private-data reads need your approval of the exact action.</span></li><li><b>Stop that works</b><span>Pause and Stop are always on screen, and the agent cannot press them.</span></li><li><b>Hands off secrets</b><span>Password, one-time-code and card fields are refused. Password managers and security apps are blocked.</span></li><li><b>A record of it all</b><span>Every call goes to a redacted audit log. Screenshots and typed text are never logged.</span></li><li><b>Your rules</b><span>Decide per app and site what is allowed, asked or refused.</span></li><li><b>Stays on your machine</b><span>No telemetry and no cloud service of its own. What the agent reads goes to its model provider.</span></li></ul>
 
-  <h2>Read the screen edge</h2>
-  <table>
-    <tr><td><span class="dot" style="background:#3b82f6"></span>Blue</td><td>An action is running</td></tr>
-    <tr><td><span class="dot" style="background:#22c55e"></span>Green</td><td>Done</td></tr>
-    <tr><td><span class="dot" style="background:#f59e0b"></span>Amber</td><td>Waiting for your approval, or paused</td></tr>
-    <tr><td><span class="dot" style="background:#ef4444"></span>Red</td><td>An action failed</td></tr>
-  </table>
-  <figure>
-    <img src="images/frame-2-running.jpg" alt="Blue screen edge and a ring over the link about to be clicked" loading="lazy">
-    <figcaption>A ring shows where the agent is about to click.</figcaption>
-  </figure>
+<h2 id="how">How it works</h2>
+<pre><code>your agent (Claude Code, Codex, Cursor, ...)
+        |  MCP tool calls
+Osseo   |  check -&gt; Stop/pause -&gt; preview -&gt; approval -&gt; action -&gt; audit log
+        |
+your apps, browser, files and terminal, with every step shown on screen</code></pre>
+<p>The agent does not guess pixels first. It asks Osseo what is in a window and gets numbered lines, then acts by number:</p>
+<pre><code>[1] button "Save"
+[2] entry "Name" = "Ada"
+[3] link "Pricing"</code></pre>
+<p>After each action Osseo checks the result: typed text is read back, the window is compared before and after, and a click that changed nothing is reported as a miss, not a success.</p>
+<figure><img src="images/frame-2-running.jpg" alt="Blue screen edge and a ring over the link about to be clicked" loading="lazy"><figcaption>A ring shows where the agent is about to click.</figcaption></figure>
 
-  <h2 id="install">Install</h2>
-  <p>Linux x86_64 with X11 (or Wayland through XWayland) and Node 20+.</p>
-<pre><code>git clone https://github.com/abdelazizfacoiti/Osseo.git
-cd Osseo
-npm ci &amp;&amp; npm run build &amp;&amp; npm run release:build
-OSSEO_ARCHIVE="$PWD/release/osseo-linux-x64.tar.gz" sh scripts/install.sh
-osseo setup guide</code></pre>
-  <p><code>setup guide</code> checks your desktop packages, runs a self-test and prints the command that connects each agent client. Windows support is in progress; macOS is not started.</p>
+<h2 id="who">For people and teams</h2>
+<ul class="grid"><li><b>On your own computer</b><span>Delegate the clicking while you watch, or send it to the background and keep working.</span></li><li><b>In a company</b><span>Machine-wide rules that users and agents cannot loosen, and an exportable record of every action. <span class="tag">Next release</span></span></li></ul>
+
+<h2 id="platforms">Where it runs</h2>
+<div class="scroll"><table><thead><tr><th>System</th><th>Status</th></tr></thead><tbody><tr><td>Linux x86_64, X11</td><td>Supported</td></tr><tr><td>Linux with Wayland and XWayland</td><td>Supported for XWayland windows, which is most apps</td></tr><tr><td>Linux, native Wayland windows</td><td>Experimental</td></tr><tr><td>Windows 10 and 11</td><td>Experimental: built from source; tested on Windows 11</td></tr><tr><td>macOS</td><td>Not started</td></tr></tbody></table></div>
+<p><a class="button main" href="guide.html">Install it</a></p>
 </main>
-
 <footer>
-  Early software with a single maintainer; tool names and configuration may change. Apache-2.0.<br>
+  Early software with a single maintainer; tool names and configuration may change. Apache-2.0.
+  Items marked <span class="tag">Next release</span> are built and being tested; they are not in the current download.<br>
   Osseo is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, GitHub, Microsoft or Cursor.
   Product names are trademarks of their owners and are used only to say which clients it works with.
 </footer>
