@@ -15,6 +15,6 @@
   },
   "dependencies": {
     "@osseo/core": "file:../core",
-    "koffi": "3.3.8"
+    "koffi": "3.5.1"
   }
 }
